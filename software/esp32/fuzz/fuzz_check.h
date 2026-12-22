@@ -1,17 +1,17 @@
 #ifndef FUZZ_CHECK_H
 #define FUZZ_CHECK_H
 
-#include <cstdio>
 #include <cstdlib>
+#include <iostream>
+#include <source_location>
 
-// Oracle failure: print and abort so libFuzzer records the input.
-#define FUZZ_CHECK(cond)                                                      \
-  do {                                                                        \
-    if (!(cond)) {                                                            \
-      std::fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__,   \
-                   #cond);                                                    \
-      std::abort();                                                           \
-    }                                                                         \
-  } while (0)
+// Oracle failure: report where and abort so libFuzzer records the input.
+inline void fuzz_check(bool ok, std::source_location where = std::source_location::current()) {
+  if (!ok) {
+    std::cerr << where.file_name() << ':' << where.line() << ": check failed in " << where.function_name()
+              << '\n';
+    std::abort();
+  }
+}
 
 #endif

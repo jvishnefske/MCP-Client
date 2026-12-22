@@ -12,7 +12,7 @@
 
 //#define DEBUG 1
 
-static const char* LOG_TAG = "SPI";
+static const char* const LOG_TAG = "SPI";
 /**
  * @brief Construct an instance of the class.
  *

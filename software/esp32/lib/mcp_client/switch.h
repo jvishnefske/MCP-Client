@@ -5,7 +5,7 @@
 
 class Switch {
     public:
-        Switch(gpio_num_t);
+        explicit Switch(gpio_num_t);
         bool state();
 
     private:

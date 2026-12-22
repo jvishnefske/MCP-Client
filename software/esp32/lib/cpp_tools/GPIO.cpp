@@ -12,43 +12,7 @@
 #include <esp_err.h>
 #include "GeneralUtils.h"
 
-static const char* LOG_TAG = "GPIO";
-
-static bool g_isrServiceInstalled = false;
-
-/**
- * @brief Add an ISR handler to the pin.
- * @param [in] pin The pin to have the ISR associated with it.
- * @param [in] handler The function to be invoked when the interrupt is detected.
- * @param [in] pArgs Optional arguments to pass to the handler.
- */
-void ESP32CPP::GPIO::addISRHandler(
-	gpio_num_t pin,
-	gpio_isr_t handler,
-	void*      pArgs) {
-
-	ESP_LOGD(LOG_TAG, ">> addISRHandler:  pin=%d", pin);
-
-	// If we have not yet installed the ISR service handler, install it now.
-	if (g_isrServiceInstalled == false) {
-		ESP_LOGD(LOG_TAG, "Installing the global ISR service");
-		esp_err_t errRc = ::gpio_install_isr_service(0);
-		if (errRc != ESP_OK) {
-			ESP_LOGE(LOG_TAG, "<< gpio_install_isr_service: rc=%d %s", errRc, GeneralUtils::errorToString(errRc));
-			return;
-		}
-		g_isrServiceInstalled = true;
-	}
-
-	esp_err_t errRc = ::gpio_isr_handler_add(pin, handler, pArgs);
-	if (errRc != ESP_OK) {
-		ESP_LOGE(LOG_TAG, "<< gpio_isr_handler_add: rc=%d %s", errRc, GeneralUtils::errorToString(errRc));
-		return;
-	}
-
-	ESP_LOGD(LOG_TAG, "<< addISRHandler");
-} // addISRHandler
-
+static const char* const LOG_TAG = "GPIO";
 
 /**
  * @brief Set the pin high.

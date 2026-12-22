@@ -8,7 +8,8 @@ boot from the `mcp` namespace of its NVS partition (offset `0x9000`, size
 | --- | --- | --- |
 | `wifi_ssid` | string | WiFi network name (1-32 bytes) |
 | `wifi_pass` | string | WiFi password (empty, 8-63 characters, or 64 hex digits) |
-| `server_url` | string | MCP server, e.g. `https://mcp.example.org` (http or https, optional `:port`) |
+| `server_url` | string | MCP server, e.g. `https://mcp.example.org` (https only, optional `:port`) |
+| `api_token` | string | this client's API token from the MCP server (32-128 characters of `A-Za-z0-9_-`) |
 | `client_id` | u32 | this client's id in MCP |
 
 A missing key falls back to `include/mcp_secrets.h` (local builds only), then

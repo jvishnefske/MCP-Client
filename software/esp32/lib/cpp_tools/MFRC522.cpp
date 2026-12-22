@@ -22,6 +22,7 @@
 #include "freertos/task.h"
 #include <GPIO.h>
 #include <string.h>
+#include <vector>
 #include <sstream>
 #include <iomanip>
 #include <esp_log.h>
@@ -61,11 +62,10 @@ void MFRC522::PCD_WriteRegister(	PCD_Register reg,	///< The register to write to
 									byte count,			///< The number of bytes to write to the register
 									byte *values		///< The values to write. Byte array.
 								) {
-	uint8_t* pData = new uint8_t[count+1];
-	pData[0] = reg;
-	memcpy(pData+1, values, count);
-	m_spi.transfer(pData, count+1);
-	delete[] pData;
+	std::vector<uint8_t> data(count + 1);
+	data[0] = reg;
+	memcpy(data.data() + 1, values, count);
+	m_spi.transfer(data.data(), data.size());
 } // End PCD_WriteRegister()
 
 

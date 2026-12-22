@@ -7,7 +7,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(mcp_client_host C CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+# C++11: what ESP-IDF v4.4 compiles the firmware with, so the host build proves the library still fits it.
+set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -45,6 +46,8 @@ target_link_libraries(mcp_protocol PUBLIC cjson)
 
 enable_testing()
 add_executable(protocol_tests test_protocol.cpp)
+# The library is C++11-compatible firmware code; tests and fuzz targets are host-only C++20.
+set_target_properties(protocol_tests PROPERTIES CXX_STANDARD 20)
 target_compile_options(protocol_tests PRIVATE -Wall -Wextra -Werror -g)
 target_link_libraries(protocol_tests PRIVATE mcp_protocol)
 add_test(NAME protocol_tests COMMAND protocol_tests)
@@ -52,6 +55,7 @@ add_test(NAME protocol_tests COMMAND protocol_tests)
 if(MCP_FUZZ)
   foreach(target fuzz_verify_response fuzz_urls fuzz_uid_format)
     add_executable(${target} ${FUZZ_DIR}/${target}.cpp)
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 20)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -g -fsanitize=fuzzer)
     target_link_options(${target} PRIVATE -fsanitize=fuzzer)
     target_link_libraries(${target} PRIVATE mcp_protocol)

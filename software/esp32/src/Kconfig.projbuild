@@ -22,8 +22,17 @@ config MCP_SERVER_URL
     string "Server URL"
     default "https://securitytest.makeict.org:4443"
     help
-        Base URL of the Master Control Program server, http:// or https://
-        with an optional :port. https uses the ESP-IDF certificate bundle.
+        Base URL of the Master Control Program server: https:// with an
+        optional :port (plain http is refused because every request carries
+        the client's API token). The ESP-IDF certificate bundle verifies it.
+
+config MCP_API_TOKEN
+    string "MCP client API token"
+    default ""
+    help
+        Fallback API token when NVS and mcp_secrets.h do not set one. Issue it
+        on the MCP server (client admin page, or flask clients issue-token).
+        Prefer NVS provisioning: a token in sdkconfig ends up in the binary.
 
 config MCP_CLIENT_ID
     int "MCP client id"

@@ -18,6 +18,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <array>
 #include <stdint.h>
 #include <string.h>
 
@@ -41,11 +42,15 @@
 #include <light.h>
 #include <switch.h>
 
-static const int64_t CURRENT_TIMEOUT_US = (int64_t)CONFIG_CURRENT_TIMEOUT * 1000000;
+namespace {
+
+constexpr int64_t CURRENT_TIMEOUT_US = static_cast<int64_t>(CONFIG_CURRENT_TIMEOUT) * 1000000;
 
 // The server expects the first 7 UID bytes as 14 hex digits (shorter UIDs are
 // zero padded), which is what enrolled badges were stored as.
-static const size_t UID_SENT_BYTES = 7;
+constexpr size_t UID_SENT_BYTES = 7;
+
+}  // namespace
 
 /* FreeRTOS event group to signal when we are connected & ready to make a request */
 static EventGroupHandle_t wifi_event_group;
@@ -55,17 +60,21 @@ static EventGroupHandle_t wifi_event_group;
    to the AP with an IP? */
 static const int CONNECTED_BIT = BIT0;
 
-static const char *TAG = "wifi_client_main";
-
-static mcp_config_t config;
+static const char* const TAG = "wifi_client_main";
 
 extern "C" {
   void app_main();
 }
 
-int state;
-int64_t power_on_time;
-int64_t current_detected_time;
+namespace {
+
+// What the main loop knows about the machine it guards.
+struct door_state {
+  bool powered = false;
+  int64_t current_detected_time = 0;
+};
+
+}  // namespace
 
 Reader card_reader;
 Light red_light((gpio_num_t)17);
@@ -78,10 +87,12 @@ Switch power_switch((gpio_num_t)32);
 void init(void)
 {
   card_reader.init();
-  state = 0;
 }
 
-static void on_network_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+// esp_event_handler_t: ESP-IDF's C event loop passes its argument and event
+// data untyped; this handler uses neither.
+extern "C" {
+static void on_network_event(void* /*arg*/, esp_event_base_t base, int32_t id, void* /*data*/)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
@@ -92,6 +103,7 @@ static void on_network_event(void *arg, esp_event_base_t base, int32_t id, void 
         xEventGroupSetBits(wifi_event_group, CONNECTED_BIT);
     }
 }
+}  // extern "C"
 
 int check_current() {
     adc1_config_width(ADC_WIDTH_BIT_12);
@@ -112,12 +124,12 @@ static void initialise_wifi(const mcp_config_t &cfg)
     ESP_ERROR_CHECK( esp_wifi_set_storage(WIFI_STORAGE_RAM) );
 
     wifi_config_t wifi_config = {};
-    memcpy(wifi_config.sta.ssid, cfg.wifi_ssid,
-           strnlen(cfg.wifi_ssid, sizeof(wifi_config.sta.ssid)));
-    memcpy(wifi_config.sta.password, cfg.wifi_password,
-           strnlen(cfg.wifi_password, sizeof(wifi_config.sta.password)));
+    memcpy(wifi_config.sta.ssid, cfg.wifi_ssid.data(),
+           strnlen(cfg.wifi_ssid.data(), sizeof(wifi_config.sta.ssid)));
+    memcpy(wifi_config.sta.password, cfg.wifi_password.data(),
+           strnlen(cfg.wifi_password.data(), sizeof(wifi_config.sta.password)));
 
-    ESP_LOGI(TAG, "Setting WiFi configuration SSID %s...", cfg.wifi_ssid);
+    ESP_LOGI(TAG, "Setting WiFi configuration SSID %s...", cfg.wifi_ssid.data());
     ESP_ERROR_CHECK( esp_wifi_set_mode(WIFI_MODE_STA) );
     ESP_ERROR_CHECK( esp_wifi_set_config(WIFI_IF_STA, &wifi_config) );
     ESP_ERROR_CHECK( esp_wifi_start() );
@@ -134,8 +146,8 @@ static void init_nvs(void)
     ESP_ERROR_CHECK( err );
 }
 
-static bool check_card(const char* nfc_id) {
-  return mcp_api_verify_nfc(config, nfc_id) == MCP_AUTH_GRANTED;
+static bool check_card(const mcp_config_t& cfg, const char* nfc_id) {
+  return mcp_api_verify_nfc(cfg, nfc_id) == mcp_auth_result::granted;
 }
 
 static void show_deny(void) {
@@ -148,8 +160,51 @@ static void show_deny(void) {
   }
 }
 
+static void all_lights_off() {
+  yellow_light.off();
+  green_light.off();
+  red_light.off();
+}
+
+static void power_off(const mcp_config_t& cfg, door_state& door) {
+  machine_power.off();
+  disarm_alarm.off();
+  door.powered = false;
+  all_lights_off();
+  mcp_api_deauthorize(cfg);
+}
+
+// Reads a badge and, when the server accepts it, powers the machine on.
+static void try_badge(const mcp_config_t& cfg, door_state& door) {
+  red_light.on();
+  std::array<uint8_t, MCP_UID_MAX_BYTES> uid{};
+  uint8_t uid_size = card_reader.poll(uid.data(), uid.size());
+  std::array<char, 2 * UID_SENT_BYTES + 1> uid_string{};
+  if (uid_size == 0 || !mcp_format_uid(uid.data(), UID_SENT_BYTES, uid_string.data(), uid_string.size())) {
+    return;
+  }
+  ESP_LOGI(TAG, "Read card UID: %s", uid_string.data());
+  red_light.off();
+  green_light.off();
+  yellow_light.on();
+  if (check_card(cfg, uid_string.data())) {
+    door.powered = true;
+    disarm_alarm.on();
+    yellow_light.off();
+    green_light.on();
+    vTaskDelay(500 / portTICK_PERIOD_MS);
+    machine_power.on();
+    door.current_detected_time = esp_timer_get_time();
+  } else {
+    show_deny();
+  }
+  esp_task_wdt_reset(); //reset task watchdog
+}
+
 void app_main()
 {
+    static mcp_config_t config;
+    door_state door;
     init();
     red_light.on();
     yellow_light.on();
@@ -159,7 +214,7 @@ void app_main()
         ESP_LOGE(TAG, "Invalid settings; provision the 'mcp' NVS namespace (see provisioning/README.md)");
         yellow_light.off();
         green_light.off();
-        while (1) {
+        while (true) {
             vTaskDelay(1000 / portTICK_PERIOD_MS);
         }
     }
@@ -171,46 +226,16 @@ void app_main()
 
     yellow_light.off();
     green_light.off();
-    while(1) {
-      if (!power_switch.state() && !state){
-        yellow_light.off();
-        green_light.off();
-        red_light.off();
+    while (true) {
+      bool switched_on = power_switch.state();
+      bool current_timed_out = esp_timer_get_time() - door.current_detected_time > CURRENT_TIMEOUT_US;
+      if (!switched_on && !door.powered) {
+        all_lights_off();
       }
-      if ((!power_switch.state() || (esp_timer_get_time() - current_detected_time > CURRENT_TIMEOUT_US)) && state) {
-        machine_power.off();
-        disarm_alarm.off();
-        state = 0;
-        yellow_light.off();
-        green_light.off();
-        red_light.off();
-        mcp_api_deauthorize(config);
-      }
-      else if(power_switch.state() && !state) {
-        red_light.on();
-        uint8_t uid[MCP_UID_MAX_BYTES] = {0};
-        uint8_t uid_size = card_reader.poll(uid, sizeof(uid));
-        char uid_string[2 * UID_SENT_BYTES + 1] = {'\0'};
-        if (uid_size > 0 && mcp_format_uid(uid, UID_SENT_BYTES, uid_string, sizeof(uid_string))) {
-          ESP_LOGI(TAG, "Read card UID: %s", uid_string);
-          red_light.off();
-          green_light.off();
-          yellow_light.on();
-          if (check_card(uid_string)) {
-            state = 1;
-            disarm_alarm.on();
-            yellow_light.off();
-            green_light.on();
-            vTaskDelay(500 / portTICK_PERIOD_MS);
-            machine_power.on();
-            power_on_time = esp_timer_get_time();
-            current_detected_time = esp_timer_get_time();
-          }
-          else {
-            show_deny();
-          }
-          esp_task_wdt_reset(); //reset task watchdog
-        }
+      if (door.powered && (!switched_on || current_timed_out)) {
+        power_off(config, door);
+      } else if (switched_on && !door.powered) {
+        try_badge(config, door);
       }
       // Yield so the idle task runs and its watchdog is fed.
       vTaskDelay(10 / portTICK_PERIOD_MS);

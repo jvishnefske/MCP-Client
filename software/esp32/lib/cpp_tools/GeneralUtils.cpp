@@ -6,6 +6,8 @@
  */
 
 #include "GeneralUtils.h"
+
+#include <array>
 #include <esp_log.h>
 #include <esp_system.h>
 #include <string.h>
@@ -20,7 +22,7 @@
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 
-static const char* LOG_TAG = "GeneralUtils";
+static const char* const LOG_TAG = "GeneralUtils";
 
 static const char kBase64Alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     "abcdefghijklmnopqrstuvwxyz"
@@ -211,78 +213,6 @@ bool GeneralUtils::base64Decode(const std::string &in, std::string *out) {
 	return (dec_len == out->size());
  } // base64Decode
 
-/*
-void GeneralUtils::hexDump(uint8_t* pData, uint32_t length) {
-	uint32_t index=0;
-	std::stringstream ascii;
-	std::stringstream hex;
-	char asciiBuf[80];
-	char hexBuf[80];
-	hex.str("");
-	ascii.str("");
-	while(index < length) {
-		hex << std::setfill('0') << std::setw(2) << std::hex << (int)pData[index] << ' ';
-		if (std::isprint(pData[index])) {
-			ascii << pData[index];
-		} else {
-			ascii << '.';
-		}
-		index++;
-		if (index % 16 == 0) {
-			strcpy(hexBuf, hex.str().c_str());
-			strcpy(asciiBuf, ascii.str().c_str());
-			ESP_LOGD(tag, "%s %s", hexBuf, asciiBuf);
-			hex.str("");
-			ascii.str("");
-		}
-	}
-	if (index %16 != 0) {
-		while(index % 16 != 0) {
-			hex << "   ";
-			index++;
-		}
-		strcpy(hexBuf, hex.str().c_str());
-		strcpy(asciiBuf, ascii.str().c_str());
-		ESP_LOGD(tag, "%s %s", hexBuf, asciiBuf);
-		//ESP_LOGD(tag, "%s %s", hex.str().c_str(), ascii.str().c_str());
-	}
-	FreeRTOS::sleep(1000);
-}
-*/
-
-/*
-void GeneralUtils::hexDump(uint8_t* pData, uint32_t length) {
-	uint32_t index=0;
-	static std::stringstream ascii;
-	static std::stringstream hex;
-	hex.str("");
-	ascii.str("");
-	while(index < length) {
-		hex << std::setfill('0') << std::setw(2) << std::hex << (int)pData[index] << ' ';
-		if (std::isprint(pData[index])) {
-			ascii << pData[index];
-		} else {
-			ascii << '.';
-		}
-		index++;
-		if (index % 16 == 0) {
-			ESP_LOGD(tag, "%s %s", hex.str().c_str(), ascii.str().c_str());
-			hex.str("");
-			ascii.str("");
-		}
-	}
-	if (index %16 != 0) {
-		while(index % 16 != 0) {
-			hex << "   ";
-			index++;
-		}
-		ESP_LOGD(tag, "%s %s", hex.str().c_str(), ascii.str().c_str());
-	}
-	FreeRTOS::sleep(1000);
-}
-*/
-
-
 /**
  * @brief Dump a representation of binary data to the console.
  *
@@ -291,39 +221,27 @@ void GeneralUtils::hexDump(uint8_t* pData, uint32_t length) {
  * @return N/A.
  */
 void GeneralUtils::hexDump(const uint8_t* pData, uint32_t length) {
-	char ascii[80];
-	char hex[80];
-	char tempBuf[80];
-	uint32_t lineNumber = 0;
+	constexpr size_t BYTES_PER_LINE = 16;
+	static const std::array<char, 16> digits = {
+		{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}};
 
 	ESP_LOGD(LOG_TAG, "     00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f");
 	ESP_LOGD(LOG_TAG, "     -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --");
-	strcpy(ascii, "");
-	strcpy(hex, "");
-	uint32_t index=0;
-	while(index < length) {
-		sprintf(tempBuf, "%.2x ", pData[index]);
-		strcat(hex, tempBuf);
-		if (isprint(pData[index])) {
-			sprintf(tempBuf, "%c", pData[index]);
-		} else {
-			sprintf(tempBuf, ".");
+	for (uint32_t offset = 0; offset < length; offset += BYTES_PER_LINE) {
+		// "xx " per byte, padded with spaces on a short last line.
+		std::array<char, 3 * BYTES_PER_LINE + 1> hex{};
+		std::array<char, BYTES_PER_LINE + 1> ascii{};
+		hex.fill(' ');
+		hex[hex.size() - 1] = '\0';
+		size_t count = 0;
+		for (; count < BYTES_PER_LINE && offset + count < length; count++) {
+			uint8_t value = pData[offset + count];
+			hex[3 * count] = digits[value / 16];
+			hex[3 * count + 1] = digits[value % 16];
+			ascii[count] = isprint(value) ? static_cast<char>(value) : '.';
 		}
-		strcat(ascii, tempBuf);
-		index++;
-		if (index % 16 == 0) {
-			ESP_LOGD(LOG_TAG, "%.4x %s %s", lineNumber*16, hex, ascii);
-			strcpy(ascii, "");
-			strcpy(hex, "");
-			lineNumber++;
-		}
-	}
-	if (index %16 != 0) {
-		while(index % 16 != 0) {
-			strcat(hex, "   ");
-			index++;
-		}
-		ESP_LOGD(LOG_TAG, "%.4x %s %s", lineNumber*16, hex, ascii);
+		ascii[count] = '\0';
+		ESP_LOGD(LOG_TAG, "%.4x %s %s", static_cast<unsigned>(offset), hex.data(), ascii.data());
 	}
 } // hexDump
 
@@ -448,72 +366,49 @@ const char* GeneralUtils::wifiErrorToString(uint8_t errCode) {
   if (errCode == UINT8_MAX)
     return "Not Connected (default value)";
 
-	switch((wifi_err_reason_t) errCode) {
-	case WIFI_REASON_UNSPECIFIED:
-		return "WIFI_REASON_UNSPECIFIED";
-	case WIFI_REASON_AUTH_EXPIRE:
-		return "WIFI_REASON_AUTH_EXPIRE";
-	case WIFI_REASON_AUTH_LEAVE:
-		return "WIFI_REASON_AUTH_LEAVE";
-	case WIFI_REASON_ASSOC_EXPIRE:
-		return "WIFI_REASON_ASSOC_EXPIRE";
-	case WIFI_REASON_ASSOC_TOOMANY:
-		return "WIFI_REASON_ASSOC_TOOMANY";
-	case WIFI_REASON_NOT_AUTHED:
-		return "WIFI_REASON_NOT_AUTHED";
-	case WIFI_REASON_NOT_ASSOCED:
-		return "WIFI_REASON_NOT_ASSOCED";
-	case WIFI_REASON_ASSOC_LEAVE:
-		return "WIFI_REASON_ASSOC_LEAVE";
-	case WIFI_REASON_ASSOC_NOT_AUTHED:
-		return "WIFI_REASON_ASSOC_NOT_AUTHED";
-	case WIFI_REASON_DISASSOC_PWRCAP_BAD:
-		return "WIFI_REASON_DISASSOC_PWRCAP_BAD";
-	case WIFI_REASON_DISASSOC_SUPCHAN_BAD:
-		return "WIFI_REASON_DISASSOC_SUPCHAN_BAD";
-	case WIFI_REASON_IE_INVALID:
-		return "WIFI_REASON_IE_INVALID";
-	case WIFI_REASON_MIC_FAILURE:
-		return "WIFI_REASON_MIC_FAILURE";
-	case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
-		return "WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT";
-	case WIFI_REASON_GROUP_KEY_UPDATE_TIMEOUT:
-		return "WIFI_REASON_GROUP_KEY_UPDATE_TIMEOUT";
-	case WIFI_REASON_IE_IN_4WAY_DIFFERS:
-		return "WIFI_REASON_IE_IN_4WAY_DIFFERS";
-	case WIFI_REASON_GROUP_CIPHER_INVALID:
-		return "WIFI_REASON_GROUP_CIPHER_INVALID";
-	case WIFI_REASON_PAIRWISE_CIPHER_INVALID:
-		return "WIFI_REASON_PAIRWISE_CIPHER_INVALID";
-	case WIFI_REASON_AKMP_INVALID:
-		return "WIFI_REASON_AKMP_INVALID";
-	case WIFI_REASON_UNSUPP_RSN_IE_VERSION:
-		return "WIFI_REASON_UNSUPP_RSN_IE_VERSION";
-	case WIFI_REASON_INVALID_RSN_IE_CAP:
-		return "WIFI_REASON_INVALID_RSN_IE_CAP";
-	case WIFI_REASON_802_1X_AUTH_FAILED:
-		return "WIFI_REASON_802_1X_AUTH_FAILED";
-	case WIFI_REASON_CIPHER_SUITE_REJECTED:
-		return "WIFI_REASON_CIPHER_SUITE_REJECTED";
-
-	case WIFI_REASON_BEACON_TIMEOUT:
-		return "WIFI_REASON_BEACON_TIMEOUT";
-	case WIFI_REASON_NO_AP_FOUND:
-		return "WIFI_REASON_NO_AP_FOUND";
-	case WIFI_REASON_AUTH_FAIL:
-		return "WIFI_REASON_AUTH_FAIL";
-	case WIFI_REASON_ASSOC_FAIL:
-		return "WIFI_REASON_ASSOC_FAIL";
-	case WIFI_REASON_HANDSHAKE_TIMEOUT:
-		return "WIFI_REASON_HANDSHAKE_TIMEOUT";
-	case WIFI_REASON_CONNECTION_FAIL:
-		return "WIFI_REASON_CONNECTION_FAIL";
-	case WIFI_REASON_INVALID_PMKID:
-		return "WIFI_REASON_INVALID_PMKID";
-	default:
-		// Newer ESP-IDF releases add reasons not named here.
-		return "Unknown WiFi reason";
+	struct reason_name {
+		wifi_err_reason_t reason;
+		const char* name;
+	};
+	static const std::array<reason_name, 30> names = {{
+		{WIFI_REASON_UNSPECIFIED, "WIFI_REASON_UNSPECIFIED"},
+		{WIFI_REASON_AUTH_EXPIRE, "WIFI_REASON_AUTH_EXPIRE"},
+		{WIFI_REASON_AUTH_LEAVE, "WIFI_REASON_AUTH_LEAVE"},
+		{WIFI_REASON_ASSOC_EXPIRE, "WIFI_REASON_ASSOC_EXPIRE"},
+		{WIFI_REASON_ASSOC_TOOMANY, "WIFI_REASON_ASSOC_TOOMANY"},
+		{WIFI_REASON_NOT_AUTHED, "WIFI_REASON_NOT_AUTHED"},
+		{WIFI_REASON_NOT_ASSOCED, "WIFI_REASON_NOT_ASSOCED"},
+		{WIFI_REASON_ASSOC_LEAVE, "WIFI_REASON_ASSOC_LEAVE"},
+		{WIFI_REASON_ASSOC_NOT_AUTHED, "WIFI_REASON_ASSOC_NOT_AUTHED"},
+		{WIFI_REASON_DISASSOC_PWRCAP_BAD, "WIFI_REASON_DISASSOC_PWRCAP_BAD"},
+		{WIFI_REASON_DISASSOC_SUPCHAN_BAD, "WIFI_REASON_DISASSOC_SUPCHAN_BAD"},
+		{WIFI_REASON_IE_INVALID, "WIFI_REASON_IE_INVALID"},
+		{WIFI_REASON_MIC_FAILURE, "WIFI_REASON_MIC_FAILURE"},
+		{WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT, "WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT"},
+		{WIFI_REASON_GROUP_KEY_UPDATE_TIMEOUT, "WIFI_REASON_GROUP_KEY_UPDATE_TIMEOUT"},
+		{WIFI_REASON_IE_IN_4WAY_DIFFERS, "WIFI_REASON_IE_IN_4WAY_DIFFERS"},
+		{WIFI_REASON_GROUP_CIPHER_INVALID, "WIFI_REASON_GROUP_CIPHER_INVALID"},
+		{WIFI_REASON_PAIRWISE_CIPHER_INVALID, "WIFI_REASON_PAIRWISE_CIPHER_INVALID"},
+		{WIFI_REASON_AKMP_INVALID, "WIFI_REASON_AKMP_INVALID"},
+		{WIFI_REASON_UNSUPP_RSN_IE_VERSION, "WIFI_REASON_UNSUPP_RSN_IE_VERSION"},
+		{WIFI_REASON_INVALID_RSN_IE_CAP, "WIFI_REASON_INVALID_RSN_IE_CAP"},
+		{WIFI_REASON_802_1X_AUTH_FAILED, "WIFI_REASON_802_1X_AUTH_FAILED"},
+		{WIFI_REASON_CIPHER_SUITE_REJECTED, "WIFI_REASON_CIPHER_SUITE_REJECTED"},
+		{WIFI_REASON_BEACON_TIMEOUT, "WIFI_REASON_BEACON_TIMEOUT"},
+		{WIFI_REASON_NO_AP_FOUND, "WIFI_REASON_NO_AP_FOUND"},
+		{WIFI_REASON_AUTH_FAIL, "WIFI_REASON_AUTH_FAIL"},
+		{WIFI_REASON_ASSOC_FAIL, "WIFI_REASON_ASSOC_FAIL"},
+		{WIFI_REASON_HANDSHAKE_TIMEOUT, "WIFI_REASON_HANDSHAKE_TIMEOUT"},
+		{WIFI_REASON_CONNECTION_FAIL, "WIFI_REASON_CONNECTION_FAIL"},
+		{WIFI_REASON_INVALID_PMKID, "WIFI_REASON_INVALID_PMKID"},
+	}};
+	for (const reason_name& entry : names) {
+		if (entry.reason == static_cast<wifi_err_reason_t>(errCode)) {
+			return entry.name;
+		}
 	}
+	// Newer ESP-IDF releases add reasons not named here.
+	return "Unknown WiFi reason";
 } // wifiErrorToString
 
 
