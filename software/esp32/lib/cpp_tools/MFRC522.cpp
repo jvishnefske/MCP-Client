@@ -679,19 +679,19 @@ MFRC522::StatusCode MFRC522::PICC_Select(	Uid *uid,			///< Pointer to Uid struct
 /**
  * Sets the SEL byte for the Cascade Level and finds out whether the Cascade Tag goes in byte 2.
  */
-MFRC522::StatusCode MFRC522::PICC_SelectLevelStart(byte cascadeLevel, const Uid *uid, byte validBits,
+MFRC522::StatusCode MFRC522::PICC_SelectLevelStart(byte cascadeLevel, const Uid *target, byte validBits,
 											std::array<byte, 9>& buffer, byte& uidIndex, bool& useCascadeTag) {
 	switch (cascadeLevel) {
 		case 1:
 			buffer[0] = PICC_CMD_SEL_CL1;
 			uidIndex = 0;
-			useCascadeTag = validBits && uid->size > 4;	// When we know that the UID has more than 4 bytes
+			useCascadeTag = validBits && target->size > 4;	// When we know that the UID has more than 4 bytes
 			return STATUS_OK;
 
 		case 2:
 			buffer[0] = PICC_CMD_SEL_CL2;
 			uidIndex = 3;
-			useCascadeTag = validBits && uid->size > 7;	// When we know that the UID has more than 7 bytes
+			useCascadeTag = validBits && target->size > 7;	// When we know that the UID has more than 7 bytes
 			return STATUS_OK;
 
 		case 3:

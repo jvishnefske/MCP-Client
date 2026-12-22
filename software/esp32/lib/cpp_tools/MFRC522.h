@@ -418,7 +418,7 @@ private:
 	StatusCode PCD_WaitForIrq(byte waitIRq);
 	StatusCode PCD_CheckResponseCRC(byte *backData, byte backLen, byte validBits);
 	// Steps of PICC_Select
-	StatusCode PICC_SelectLevelStart(byte cascadeLevel, const Uid *uid, byte validBits, std::array<byte, 9>& buffer,
+	StatusCode PICC_SelectLevelStart(byte cascadeLevel, const Uid *target, byte validBits, std::array<byte, 9>& buffer,
 									byte& uidIndex, bool& useCascadeTag);
 	static int8_t PICC_SelectCopyKnownBits(const Uid *uid, byte validBits, byte uidIndex, bool useCascadeTag,
 										std::array<byte, 9>& buffer);
