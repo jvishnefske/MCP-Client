@@ -1,4 +1,6 @@
 # MCP-Client
 Clients for the Master Control Program
 
-Code compiled using ESP-IDF v3.3. Installation instructions can be found here: https://docs.espressif.com/projects/esp-idf/en/stable/get-started/index.html#introduction
+- `software/esp32`: ESP32 firmware (PlatformIO, ESP-IDF v4.4). See
+  `software/esp32/README.md` for building, provisioning and releases.
+- `hardware`: Eagle files for the reader and power module.

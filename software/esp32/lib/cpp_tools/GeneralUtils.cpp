@@ -510,8 +510,10 @@ const char* GeneralUtils::wifiErrorToString(uint8_t errCode) {
 		return "WIFI_REASON_CONNECTION_FAIL";
 	case WIFI_REASON_INVALID_PMKID:
 		return "WIFI_REASON_INVALID_PMKID";
+	default:
+		// Newer ESP-IDF releases add reasons not named here.
+		return "Unknown WiFi reason";
 	}
-	return "Unknown ESP_ERR error";
 } // wifiErrorToString
 
 

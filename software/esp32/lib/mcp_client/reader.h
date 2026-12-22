@@ -24,8 +24,8 @@
 #ifndef READER_H
 #define READER_H
 
-#include <string.h>
-#include <stdlib.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #include <MFRC522.h>
 #include <esp_log.h>
@@ -36,7 +36,9 @@ class Reader {
     public:
         MFRC522 mfrc522;  // Create MFRC522 instance
         bool init();
-		uint8_t poll(uint8_t*);
+		// Copies the UID of a newly presented card into uid (capacity bytes,
+		// zero-filled past the UID). Returns the UID length, 0 if no card.
+		uint8_t poll(uint8_t* uid, size_t capacity);
 };
 
 
