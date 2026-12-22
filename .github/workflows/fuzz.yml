@@ -63,7 +63,7 @@ jobs:
             workflow_dispatch) secs="${INPUT_SECONDS:-600}" ;;
             *) secs=60 ;;
           esac
-          case "$secs" in ''|*[!0-9]*) echo "seconds must be a number"; exit 1 ;; esac
+          case "$secs" in ''|*[!0-9]*) echo "seconds must be a number"; exit 1 ;; *) ;; esac
           args=(-max_total_time="$secs" -artifact_prefix=artifacts/)
           if [ "$TARGET" = fuzz_verify_response ]; then args+=("-dict=$FW_DIR/fuzz/verify_response.dict"); fi
           mkdir -p corpus-work artifacts
