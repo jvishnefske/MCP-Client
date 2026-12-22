@@ -75,7 +75,7 @@ size_t base_length(const char* url) {
 // the whole result fail (and empties the buffer) instead of truncating it.
 class text_builder {
 public:
-    text_builder(char* out, size_t size) : out_(out), size_(size), used_(0), ok_(size > 0) {
+    text_builder(char* out, size_t size) : out_(out), size_(size), ok_(size > 0) {
         if (ok_) {
             out_[0] = '\0';
         }
@@ -116,7 +116,7 @@ public:
 private:
     char* out_;
     size_t size_;
-    size_t used_;
+    size_t used_ = 0;
     bool ok_;
 };
 
@@ -133,13 +133,20 @@ bool client_url(char* out, size_t out_size, const char* server_url, uint32_t cli
     return url.finish();
 }
 
-bool all_chars(const char* text, size_t len, bool (*allowed)(char)) {
-    for (size_t i = 0; i < len; i++) {
-        if (!allowed(text[i])) {
+// Whether every character of a NUL-terminated string (whose length the caller
+// has already bounded with strnlen) satisfies allowed.
+template <typename Predicate>
+bool all_chars(const char* text, Predicate allowed) {
+    for (; *text != '\0'; ++text) {
+        if (!allowed(*text)) {
             return false;
         }
     }
     return true;
+}
+
+mcp_auth_result verdict(bool granted) {
+    return granted ? mcp_auth_result::granted : mcp_auth_result::denied;
 }
 
 bool is_printable_ascii(char c) {
@@ -168,7 +175,7 @@ bool mcp_valid_nfc_id(const char* nfc_id) {
         return false;
     }
     size_t n = strnlen(nfc_id, MCP_NFC_ID_MAX_LEN + 1);
-    return n > 0 && n <= MCP_NFC_ID_MAX_LEN && all_chars(nfc_id, n, is_hex);
+    return n > 0 && n <= MCP_NFC_ID_MAX_LEN && all_chars(nfc_id, is_hex);
 }
 
 bool mcp_valid_server_url(const char* url) {
@@ -223,7 +230,7 @@ bool mcp_valid_api_token(const char* token) {
         return false;
     }
     size_t n = strnlen(token, MCP_API_TOKEN_MAX_LEN + 1);
-    return n >= MCP_API_TOKEN_MIN_LEN && n <= MCP_API_TOKEN_MAX_LEN && all_chars(token, n, is_token_char);
+    return n >= MCP_API_TOKEN_MIN_LEN && n <= MCP_API_TOKEN_MAX_LEN && all_chars(token, is_token_char);
 }
 
 bool mcp_bearer_header(char* out, size_t out_size, const char* token) {
@@ -241,8 +248,9 @@ bool mcp_bearer_header(char* out, size_t out_size, const char* token) {
 }
 
 mcp_auth_result mcp_parse_verify_response(const char* body, size_t len) {
+    const mcp_auth_result invalid = mcp_auth_result::invalid;
     if (body == nullptr || len == 0 || len > MCP_RESPONSE_MAX_LEN) {
-        return mcp_auth_result::invalid;
+        return invalid;
     }
     // cJSON 1.7.15 (the version ESP-IDF 4.4 ships) reads one byte past len
     // when an object ends right after a ',' (found by fuzz_verify_response),
@@ -252,19 +260,19 @@ mcp_auth_result mcp_parse_verify_response(const char* body, size_t len) {
     text[len] = '\0';
     cJSON* root = cJSON_ParseWithLength(text.data(), len);
     if (root == nullptr) {
-        return mcp_auth_result::invalid;
+        return invalid;
     }
-    mcp_auth_result result = mcp_auth_result::invalid;
+    mcp_auth_result result = invalid;
     const cJSON* authorized = cJSON_IsObject(root)
         ? cJSON_GetObjectItemCaseSensitive(root, "authorized")
         : nullptr;
     if (cJSON_IsBool(authorized)) {
-        result = cJSON_IsTrue(authorized) ? mcp_auth_result::granted : mcp_auth_result::denied;
+        result = verdict(cJSON_IsTrue(authorized));
     } else if (cJSON_IsString(authorized) && authorized->valuestring != nullptr) {
         if (strcmp(authorized->valuestring, "true") == 0) {
-            result = mcp_auth_result::granted;
+            result = verdict(true);
         } else if (strcmp(authorized->valuestring, "false") == 0) {
-            result = mcp_auth_result::denied;
+            result = verdict(false);
         }
     }
     cJSON_Delete(root);
@@ -288,7 +296,7 @@ bool mcp_valid_wifi_password(const char* password) {
         return true;
     }
     if (n == MCP_WIFI_PASS_MAX_LEN) {
-        return all_chars(password, n, is_hex);
+        return all_chars(password, is_hex);
     }
-    return n >= 8 && n < MCP_WIFI_PASS_MAX_LEN && all_chars(password, n, is_printable_ascii);
+    return n >= 8 && n < MCP_WIFI_PASS_MAX_LEN && all_chars(password, is_printable_ascii);
 }

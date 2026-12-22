@@ -89,10 +89,8 @@ void init(void)
   card_reader.init();
 }
 
-// esp_event_handler_t: ESP-IDF's C event loop passes its argument and event
-// data untyped; this handler uses neither.
-extern "C" {
-static void on_network_event(void* /*arg*/, esp_event_base_t base, int32_t id, void* /*data*/)
+// Reacts to WiFi and IP events: (re)connect, and track whether we have an IP.
+static void on_network_event(esp_event_base_t base, int32_t id)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
@@ -103,7 +101,15 @@ static void on_network_event(void* /*arg*/, esp_event_base_t base, int32_t id, v
         xEventGroupSetBits(wifi_event_group, CONNECTED_BIT);
     }
 }
-}  // extern "C"
+
+// esp_event_handler_t adapter: ESP-IDF's C event loop hands every handler an
+// untyped argument and untyped event data; this client registers no argument
+// and needs no event data, so the adapter drops both.
+template <typename Arg, typename Data>
+static void network_event_adapter(Arg* /*arg*/, esp_event_base_t base, int32_t id, Data* /*data*/)
+{
+    on_network_event(base, id);
+}
 
 int check_current() {
     adc1_config_width(ADC_WIDTH_BIT_12);
@@ -119,8 +125,8 @@ static void initialise_wifi(const mcp_config_t &cfg)
     esp_netif_create_default_wifi_sta();
     wifi_init_config_t init_config = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK( esp_wifi_init(&init_config) );
-    ESP_ERROR_CHECK( esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &on_network_event, nullptr) );
-    ESP_ERROR_CHECK( esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &on_network_event, nullptr) );
+    ESP_ERROR_CHECK( esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &network_event_adapter<void, void>, nullptr) );
+    ESP_ERROR_CHECK( esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &network_event_adapter<void, void>, nullptr) );
     ESP_ERROR_CHECK( esp_wifi_set_storage(WIFI_STORAGE_RAM) );
 
     wifi_config_t wifi_config = {};
