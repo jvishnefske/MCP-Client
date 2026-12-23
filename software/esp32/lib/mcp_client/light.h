@@ -5,7 +5,7 @@
 
 class Light {
     public:
-        Light(gpio_num_t);
+        explicit Light(gpio_num_t);
         void on();
         void off();
         void blink(uint8_t, uint8_t);

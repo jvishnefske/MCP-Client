@@ -31,7 +31,6 @@ namespace ESP32CPP
 	 */
 	class GPIO {
 	public:
-		static void addISRHandler(gpio_num_t pin, gpio_isr_t handler, void* pArgs);
 		static void high(gpio_num_t pin);
 		static void interruptDisable(gpio_num_t pin);
 		static void interruptEnable(gpio_num_t pin);

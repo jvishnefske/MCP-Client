@@ -1,60 +1,50 @@
 menu "MCP Client Configuration"
 
-config CLIENT_TAG
-    string "Client Tag"
-    default "99+Test+Client+-+"
-    help
-        Unique descriptive identifier for this client.
+# These are build-time fallbacks only. A device reads its settings from the
+# "mcp" NVS namespace first (see provisioning/README.md), then from an
+# untracked include/mcp_secrets.h, and only then from these values.
+# Never commit a real password: sdkconfig and sdkconfig.* are git-ignored.
 
 config WIFI_SSID
     string "WiFi SSID"
-	default "myssid"
-	help
-		SSID (network name) for the example to connect to.
+    default "myssid"
+    help
+        Fallback SSID (network name) when NVS and mcp_secrets.h do not set one.
 
 config WIFI_PASSWORD
     string "WiFi Password"
-	default "mypassword"
-	help
-		WiFi password (WPA or WPA2) for the example to use.
-
-		Can be left blank if the network has no security set.
-
-config SERVER
-    string "Server Address"
-	default "securitytest.makeict.org"
-	help
-		Address of Master Control Program instance to connect to.
-
-config PORT
-    string "Server Port"
-	default "4443"
-	help
-		Port of Master Control Program instance to connect to.
-
-config USERNAME
-    string "MCP Username"
-	default "username"
-	help
-		Username (email) of MCP user.
-
-config PASSWORD
-    string "MCP Password"
-	default "password"
-	help
-		Password of MCP user.
-
-config GROUP_ID
-    string "MCP Group Id"
-    default "0000"
+    default ""
     help
-        ID of the MCP group to check.
+        Fallback WiFi password (WPA or WPA2). Leave blank for an open network.
+        Prefer NVS provisioning or include/mcp_secrets.h.
+
+config MCP_SERVER_URL
+    string "Server URL"
+    default "https://securitytest.makeict.org:4443"
+    help
+        Base URL of the Master Control Program server: https:// with an
+        optional :port (plain http is refused because every request carries
+        the client's API token). The ESP-IDF certificate bundle verifies it.
+
+config MCP_API_TOKEN
+    string "MCP client API token"
+    default ""
+    help
+        Fallback API token when NVS and mcp_secrets.h do not set one. Issue it
+        on the MCP server (client admin page, or flask clients issue-token).
+        Prefer NVS provisioning: a token in sdkconfig ends up in the binary.
+
+config MCP_CLIENT_ID
+    int "MCP client id"
+    range 0 99999
+    default 1
+    help
+        Id of this client in the Master Control Program.
 
 config CURRENT_TIMEOUT
     int "Current Sensor Timeout"
     default 5
     help
         Number of seconds before client deactivates due to current below threshold.
-
 
 endmenu

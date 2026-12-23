@@ -1,0 +1,113 @@
+name: esp32 firmware
+
+on:
+  push:
+    branches: [client-3.0]
+    tags: ['v*']
+    paths:
+      - 'software/esp32/**'
+      - '.github/workflows/firmware.yml'
+  pull_request:
+    paths:
+      - 'software/esp32/**'
+      - '.github/workflows/firmware.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FW_DIR: software/esp32
+  PIO_ENV: esp32dev
+  PLATFORMIO_VERSION: '6.2.0'
+
+jobs:
+  host-tests:
+    name: Protocol unit tests (host, ASan/UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install toolchain
+        run: sudo apt-get update -q && sudo apt-get install -y -q clang ninja-build
+      - name: clang + sanitizers
+        run: |
+          CC=clang CXX=clang++ cmake -S "$FW_DIR/host" -B build-asan -G Ninja -DMCP_SANITIZE=ON
+          cmake --build build-asan
+          ctest --test-dir build-asan --output-on-failure
+      - name: gcc
+        run: |
+          CC=gcc CXX=g++ cmake -S "$FW_DIR/host" -B build-gcc -G Ninja
+          cmake --build build-gcc
+          ctest --test-dir build-gcc --output-on-failure
+
+  build:
+    name: Build firmware (PlatformIO, ESP-IDF)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ env.PLATFORMIO_VERSION }}-${{ hashFiles('software/esp32/platformio.ini') }}
+      - name: Install PlatformIO
+        run: python -m pip install --only-binary ':all:' "platformio==${PLATFORMIO_VERSION}"
+      - name: Check that no secrets header is present
+        run: test ! -e "$FW_DIR/include/mcp_secrets.h"
+      - name: Build
+        run: pio run -d "$FW_DIR" -e "$PIO_ENV"
+      - name: Collect binaries
+        run: |
+          out="$FW_DIR/.pio/build/$PIO_ENV"
+          mkdir -p dist
+          cp "$out/bootloader.bin" dist/mcp-client-esp32-bootloader.bin
+          cp "$out/partitions.bin" dist/mcp-client-esp32-partitions.bin
+          cp "$out/firmware.bin" dist/mcp-client-esp32-app.bin
+          cp "$out/firmware.elf" dist/mcp-client-esp32-app.elf
+          (cd dist && sha256sum ./*.bin ./*.elf > sha256sums.txt && cat sha256sums.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mcp-client-esp32-firmware
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [host-tests, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mcp-client-esp32-firmware
+          path: dist
+      - name: Verify checksums
+        working-directory: dist
+        run: sha256sum -c sha256sums.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ESP32 (esp32dev) MCP client firmware. The binaries hold no WiFi or
+          server settings: provision them in NVS first (software/esp32/provisioning/README.md).
+
+          Flash (esptool 4.x):
+
+              esptool.py --chip esp32 write_flash 0x1000 mcp-client-esp32-bootloader.bin \
+                0x8000 mcp-client-esp32-partitions.bin 0x10000 mcp-client-esp32-app.bin
+          NOTES
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "MCP client $TAG" \
+            --notes-file notes.md \
+            --verify-tag

@@ -1,0 +1,82 @@
+name: fuzz
+
+on:
+  pull_request:
+    paths:
+      - 'software/esp32/lib/mcp_client/**'
+      - 'software/esp32/host/**'
+      - 'software/esp32/fuzz/**'
+      - '.github/workflows/fuzz.yml'
+  push:
+    branches: [client-3.0]
+    paths:
+      - 'software/esp32/lib/mcp_client/**'
+      - 'software/esp32/host/**'
+      - 'software/esp32/fuzz/**'
+      - '.github/workflows/fuzz.yml'
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: 'Seconds per target'
+        required: false
+        default: '600'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [fuzz_verify_response, fuzz_urls, fuzz_uid_format]
+    env:
+      FW_DIR: software/esp32
+      TARGET: ${{ matrix.target }}
+      EVENT_NAME: ${{ github.event_name }}
+      INPUT_SECONDS: ${{ inputs.seconds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install clang
+        run: sudo apt-get update -q && sudo apt-get install -y -q clang ninja-build
+      - name: Build fuzz targets
+        run: |
+          CC=clang CXX=clang++ cmake -S "$FW_DIR/host" -B build-fuzz -G Ninja -DMCP_FUZZ=ON
+          cmake --build build-fuzz
+      - name: Restore corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: corpus-work
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Run
+        run: |
+          case "$EVENT_NAME" in
+            schedule) secs=600 ;;
+            workflow_dispatch) secs="${INPUT_SECONDS:-600}" ;;
+            *) secs=60 ;;
+          esac
+          case "$secs" in ''|*[!0-9]*) echo "seconds must be a number"; exit 1 ;; *) ;; esac
+          args=(-max_total_time="$secs" -artifact_prefix=artifacts/)
+          if [ "$TARGET" = fuzz_verify_response ]; then args+=("-dict=$FW_DIR/fuzz/verify_response.dict"); fi
+          mkdir -p corpus-work artifacts
+          ./build-fuzz/"$TARGET" corpus-work "$FW_DIR/fuzz/corpus/$TARGET" "${args[@]}"
+      - name: Save corpus
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: corpus-work
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: artifacts/

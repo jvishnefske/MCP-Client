@@ -22,6 +22,8 @@
 #include "freertos/task.h"
 #include <GPIO.h>
 #include <string.h>
+#include <array>
+#include <vector>
 #include <sstream>
 #include <iomanip>
 #include <esp_log.h>
@@ -61,11 +63,10 @@ void MFRC522::PCD_WriteRegister(	PCD_Register reg,	///< The register to write to
 									byte count,			///< The number of bytes to write to the register
 									byte *values		///< The values to write. Byte array.
 								) {
-	uint8_t* pData = new uint8_t[count+1];
-	pData[0] = reg;
-	memcpy(pData+1, values, count);
-	m_spi.transfer(pData, count+1);
-	delete[] pData;
+	std::vector<uint8_t> data(count + 1);
+	data[0] = reg;
+	memcpy(data.data() + 1, values, count);
+	m_spi.transfer(data.data(), data.size());
 } // End PCD_WriteRegister()
 
 
@@ -435,23 +436,9 @@ MFRC522::StatusCode MFRC522::PCD_CommunicateWithPICC(	byte command,		///< The co
 		PCD_SetRegisterBitMask(BitFramingReg, 0x80);	// StartSend=1, transmission of data starts
 	}
 
-	// Wait for the command to complete.
-	// In PCD_Init() we set the TAuto flag in TModeReg. This means the timer automatically starts when the PCD stops transmitting.
-	// Each iteration of the do-while-loop takes 17.86μs.
-	// TODO check/modify for other architectures than Arduino Uno 16bit
-	uint16_t i;
-	for (i = 2000; i > 0; i--) {
-		byte n = PCD_ReadRegister(ComIrqReg);	// ComIrqReg[7..0] bits are: Set1 TxIRq RxIRq IdleIRq HiAlertIRq LoAlertIRq ErrIRq TimerIRq
-		if (n & waitIRq) {					// One of the interrupts that signal success has been set.
-			break;
-		}
-		if (n & 0x01) {						// Timer interrupt - nothing received in 25ms
-			return STATUS_TIMEOUT;
-		}
-	}
-	// 35.7ms and nothing happend. Communication with the MFRC522 might be down.
-	if (i == 0) {
-		return STATUS_TIMEOUT;
+	MFRC522::StatusCode waited = PCD_WaitForIrq(waitIRq);
+	if (waited != STATUS_OK) {
+		return waited;
 	}
 
 	// Stop now if any errors except collisions were detected.
@@ -483,27 +470,58 @@ MFRC522::StatusCode MFRC522::PCD_CommunicateWithPICC(	byte command,		///< The co
 
 	// Perform CRC_A validation if requested.
 	if (backData && backLen && checkCRC) {
-		// In this case a MIFARE Classic NAK is not OK.
-		if (*backLen == 1 && _validBits == 4) {
-			return STATUS_MIFARE_NACK;
-		}
-		// We need at least the CRC_A value and all 8 bits of the last byte must be received.
-		if (*backLen < 2 || _validBits != 0) {
-			return STATUS_CRC_WRONG;
-		}
-		// Verify CRC_A - do our own calculation and store the control in controlBuffer.
-		byte controlBuffer[2];
-		MFRC522::StatusCode status = PCD_CalculateCRC(&backData[0], *backLen - 2, &controlBuffer[0]);
-		if (status != STATUS_OK) {
-			return status;
-		}
-		if ((backData[*backLen - 2] != controlBuffer[0]) || (backData[*backLen - 1] != controlBuffer[1])) {
-			return STATUS_CRC_WRONG;
-		}
+		return PCD_CheckResponseCRC(backData, *backLen, _validBits);
 	}
 
 	return STATUS_OK;
 } // End PCD_CommunicateWithPICC()
+
+/**
+ * Waits until one of the waitIRq bits is set in ComIrqReg.
+ * In PCD_Init() we set the TAuto flag in TModeReg. This means the timer automatically starts when the PCD stops
+ * transmitting. Each iteration of the loop takes 17.86us.
+ *
+ * @return STATUS_OK when the command completed, STATUS_TIMEOUT otherwise.
+ */
+MFRC522::StatusCode MFRC522::PCD_WaitForIrq(byte waitIRq) {
+	for (uint16_t i = 2000; i > 0; i--) {
+		byte n = PCD_ReadRegister(ComIrqReg);	// ComIrqReg[7..0] bits are: Set1 TxIRq RxIRq IdleIRq HiAlertIRq LoAlertIRq ErrIRq TimerIRq
+		if (n & waitIRq) {					// One of the interrupts that signal success has been set.
+			return STATUS_OK;
+		}
+		if (n & 0x01) {						// Timer interrupt - nothing received in 25ms
+			return STATUS_TIMEOUT;
+		}
+	}
+	// 35.7ms and nothing happend. Communication with the MFRC522 might be down.
+	return STATUS_TIMEOUT;
+} // End PCD_WaitForIrq()
+
+/**
+ * Validates the CRC_A in the last two bytes of a response of backLen bytes, the last of which has validBits bits.
+ *
+ * @return STATUS_OK when the CRC matches, STATUS_MIFARE_NACK, STATUS_CRC_WRONG or a CRC calculation error otherwise.
+ */
+MFRC522::StatusCode MFRC522::PCD_CheckResponseCRC(byte *backData, byte backLen, byte validBits) {
+	// In this case a MIFARE Classic NAK is not OK.
+	if (backLen == 1 && validBits == 4) {
+		return STATUS_MIFARE_NACK;
+	}
+	// We need at least the CRC_A value and all 8 bits of the last byte must be received.
+	if (backLen < 2 || validBits != 0) {
+		return STATUS_CRC_WRONG;
+	}
+	// Verify CRC_A - do our own calculation and store the control in controlBuffer.
+	std::array<byte, 2> controlBuffer{};
+	MFRC522::StatusCode status = PCD_CalculateCRC(backData, backLen - 2, controlBuffer.data());
+	if (status != STATUS_OK) {
+		return status;
+	}
+	if ((backData[backLen - 2] != controlBuffer[0]) || (backData[backLen - 1] != controlBuffer[1])) {
+		return STATUS_CRC_WRONG;
+	}
+	return STATUS_OK;
+} // End PCD_CheckResponseCRC()
 
 /**
  * Transmits a REQuest command, Type A. Invites PICCs in state IDLE to go to READY and prepare for anticollision or selection. 7 bit frame.
@@ -577,21 +595,7 @@ MFRC522::StatusCode MFRC522::PICC_REQA_or_WUPA(	byte command, 		///< The command
 MFRC522::StatusCode MFRC522::PICC_Select(	Uid *uid,			///< Pointer to Uid struct. Normally output, but can also be used to supply a known UID.
 											byte validBits		///< The number of known UID bits supplied in *uid. Normally 0. If set you must also supply uid->size.
 										 ) {
-	bool uidComplete;
-	bool selectDone;
-	bool useCascadeTag;
-	byte cascadeLevel = 1;
-	MFRC522::StatusCode result;
-	byte count;
-	byte index;
-	byte uidIndex;					// The first index in uid->uidByte[] that is used in the current Cascade Level.
-	int8_t currentLevelKnownBits;		// The number of known UID bits in the current Cascade Level.
-	byte buffer[9];					// The SELECT/ANTICOLLISION commands uses a 7 byte standard frame + 2 bytes CRC_A
-	byte bufferUsed;				// The number of bytes used in the buffer, ie the number of bytes to transfer to the FIFO.
-	byte rxAlign;					// Used in BitFramingReg. Defines the bit position for the first bit received.
-	byte txLastBits;				// Used in BitFramingReg. The number of valid bits in the last transmitted byte.
-	byte *responseBuffer;
-	byte responseLength;
+	std::array<byte, 9> buffer{};	// The SELECT/ANTICOLLISION commands uses a 7 byte standard frame + 2 bytes CRC_A
 
 	// Description of buffer structure:
 	//		Byte 0: SEL 				Indicates the Cascade Level: PICC_CMD_SEL_CL1, PICC_CMD_SEL_CL2 or PICC_CMD_SEL_CL3
@@ -624,150 +628,38 @@ MFRC522::StatusCode MFRC522::PICC_Select(	Uid *uid,			///< Pointer to Uid struct
 	PCD_ClearRegisterBitMask(CollReg, 0x80);		// ValuesAfterColl=1 => Bits received after collision are cleared.
 
 	// Repeat Cascade Level loop until we have a complete UID.
-	uidComplete = false;
+	byte cascadeLevel = 1;
+	bool uidComplete = false;
 	while (!uidComplete) {
-		// Set the Cascade Level in the SEL byte, find out if we need to use the Cascade Tag in byte 2.
-		switch (cascadeLevel) {
-			case 1:
-				buffer[0] = PICC_CMD_SEL_CL1;
-				uidIndex = 0;
-				useCascadeTag = validBits && uid->size > 4;	// When we know that the UID has more than 4 bytes
-				break;
-
-			case 2:
-				buffer[0] = PICC_CMD_SEL_CL2;
-				uidIndex = 3;
-				useCascadeTag = validBits && uid->size > 7;	// When we know that the UID has more than 7 bytes
-				break;
-
-			case 3:
-				buffer[0] = PICC_CMD_SEL_CL3;
-				uidIndex = 6;
-				useCascadeTag = false;						// Never used in CL3.
-				break;
-
-			default:
-				return STATUS_INTERNAL_ERROR;
-				break;
+		byte uidIndex = 0;			// The first index in uid->uidByte[] that is used in the current Cascade Level.
+		bool useCascadeTag = false;
+		MFRC522::StatusCode result = PICC_SelectLevelStart(cascadeLevel, uid, validBits, buffer, uidIndex, useCascadeTag);
+		if (result != STATUS_OK) {
+			return result;
 		}
+		// The number of known UID bits in the current Cascade Level.
+		int8_t currentLevelKnownBits = PICC_SelectCopyKnownBits(uid, validBits, uidIndex, useCascadeTag, buffer);
 
-		// How many UID bits are known in this Cascade Level?
-		currentLevelKnownBits = validBits - (8 * uidIndex);
-		if (currentLevelKnownBits < 0) {
-			currentLevelKnownBits = 0;
+		byte *responseBuffer = nullptr;
+		byte responseLength = 0;
+		byte txLastBits = 0;		// Used in BitFramingReg. The number of valid bits in the last transmitted byte.
+		result = PICC_SelectAnticollision(buffer, currentLevelKnownBits, responseBuffer, responseLength, txLastBits);
+		if (result != STATUS_OK) {
+			return result;
 		}
-		// Copy the known bits from uid->uidByte[] to buffer[]
-		index = 2; // destination index in buffer[]
-		if (useCascadeTag) {
-			buffer[index++] = PICC_CMD_CT;
-		}
-		byte bytesToCopy = currentLevelKnownBits / 8 + (currentLevelKnownBits % 8 ? 1 : 0); // The number of bytes needed to represent the known bits for this level.
-		if (bytesToCopy) {
-			byte maxBytes = useCascadeTag ? 3 : 4; // Max 4 bytes in each Cascade Level. Only 3 left if we use the Cascade Tag
-			if (bytesToCopy > maxBytes) {
-				bytesToCopy = maxBytes;
-			}
-			for (count = 0; count < bytesToCopy; count++) {
-				buffer[index++] = uid->uidByte[uidIndex + count];
-			}
-		}
-		// Now that the data has been copied we need to include the 8 bits in CT in currentLevelKnownBits
-		if (useCascadeTag) {
-			currentLevelKnownBits += 8;
-		}
-
-		// Repeat anti collision loop until we can transmit all UID bits + BCC and receive a SAK - max 32 iterations.
-		selectDone = false;
-		while (!selectDone) {
-			// Find out how many bits and bytes to send and receive.
-			if (currentLevelKnownBits >= 32) { // All UID bits in this Cascade Level are known. This is a SELECT.
-				//Serial.print(F("SELECT: currentLevelKnownBits=")); Serial.println(currentLevelKnownBits, DEC);
-				buffer[1] = 0x70; // NVB - Number of Valid Bits: Seven whole bytes
-				// Calculate BCC - Block Check Character
-				buffer[6] = buffer[2] ^ buffer[3] ^ buffer[4] ^ buffer[5];
-				// Calculate CRC_A
-				result = PCD_CalculateCRC(buffer, 7, &buffer[7]);
-				if (result != STATUS_OK) {
-					return result;
-				}
-				txLastBits		= 0; // 0 => All 8 bits are valid.
-				bufferUsed		= 9;
-				// Store response in the last 3 bytes of buffer (BCC and CRC_A - not needed after tx)
-				responseBuffer	= &buffer[6];
-				responseLength	= 3;
-			}
-			else { // This is an ANTICOLLISION.
-				//Serial.print(F("ANTICOLLISION: currentLevelKnownBits=")); Serial.println(currentLevelKnownBits, DEC);
-				txLastBits		= currentLevelKnownBits % 8;
-				count			= currentLevelKnownBits / 8;	// Number of whole bytes in the UID part.
-				index			= 2 + count;					// Number of whole bytes: SEL + NVB + UIDs
-				buffer[1]		= (index << 4) + txLastBits;	// NVB - Number of Valid Bits
-				bufferUsed		= index + (txLastBits ? 1 : 0);
-				// Store response in the unused part of buffer
-				responseBuffer	= &buffer[index];
-				responseLength	= sizeof(buffer) - index;
-			}
-
-			// Set bit adjustments
-			rxAlign = txLastBits;											// Having a separate variable is overkill. But it makes the next line easier to read.
-			PCD_WriteRegister(BitFramingReg, (rxAlign << 4) + txLastBits);	// RxAlign = BitFramingReg[6..4]. TxLastBits = BitFramingReg[2..0]
-
-			// Transmit the buffer and receive the response.
-			result = PCD_TransceiveData(buffer, bufferUsed, responseBuffer, &responseLength, &txLastBits, rxAlign);
-			if (result == STATUS_COLLISION) { // More than one PICC in the field => collision.
-				byte valueOfCollReg = PCD_ReadRegister(CollReg); // CollReg[7..0] bits are: ValuesAfterColl reserved CollPosNotValid CollPos[4:0]
-				if (valueOfCollReg & 0x20) { // CollPosNotValid
-					return STATUS_COLLISION; // Without a valid collision position we cannot continue
-				}
-				byte collisionPos = valueOfCollReg & 0x1F; // Values 0-31, 0 means bit 32.
-				if (collisionPos == 0) {
-					collisionPos = 32;
-				}
-				if (collisionPos <= currentLevelKnownBits) { // No progress - should not happen
-					return STATUS_INTERNAL_ERROR;
-				}
-				// Choose the PICC with the bit set.
-				currentLevelKnownBits = collisionPos;
-				count			= (currentLevelKnownBits - 1) % 8; // The bit to modify
-				index			= 1 + (currentLevelKnownBits / 8) + (count ? 1 : 0); // First byte is index 0.
-				buffer[index]	|= (1 << count);
-			}
-			else if (result != STATUS_OK) {
-				return result;
-			}
-			else { // STATUS_OK
-				if (currentLevelKnownBits >= 32) { // This was a SELECT.
-					selectDone = true; // No more anticollision
-					// We continue below outside the while.
-				}
-				else { // This was an ANTICOLLISION.
-					// We now have all 32 bits of the UID in this Cascade Level
-					currentLevelKnownBits = 32;
-					// Run loop again to do the SELECT.
-				}
-			}
-		} // End of while (!selectDone)
 
 		// We do not check the CBB - it was constructed by us above.
 
 		// Copy the found UID bytes from buffer[] to uid->uidByte[]
-		index			= (buffer[2] == PICC_CMD_CT) ? 3 : 2; // source index in buffer[]
-		bytesToCopy		= (buffer[2] == PICC_CMD_CT) ? 3 : 4;
-		for (count = 0; count < bytesToCopy; count++) {
+		byte index		= (buffer[2] == PICC_CMD_CT) ? 3 : 2; // source index in buffer[]
+		byte bytesToCopy	= (buffer[2] == PICC_CMD_CT) ? 3 : 4;
+		for (byte count = 0; count < bytesToCopy; count++) {
 			uid->uidByte[uidIndex + count] = buffer[index++];
 		}
 
-		// Check response SAK (Select Acknowledge)
-		if (responseLength != 3 || txLastBits != 0) { // SAK must be exactly 24 bits (1 byte + CRC_A).
-			return STATUS_ERROR;
-		}
-		// Verify CRC_A - do our own calculation and store the control in buffer[2..3] - those bytes are not needed anymore.
-		result = PCD_CalculateCRC(responseBuffer, 1, &buffer[2]);
+		result = PICC_CheckSAK(buffer, responseBuffer, responseLength, txLastBits);
 		if (result != STATUS_OK) {
 			return result;
-		}
-		if ((buffer[2] != responseBuffer[1]) || (buffer[3] != responseBuffer[2])) {
-			return STATUS_CRC_WRONG;
 		}
 		if (responseBuffer[0] & 0x04) { // Cascade bit set - UID not complete yes
 			cascadeLevel++;
@@ -783,6 +675,169 @@ MFRC522::StatusCode MFRC522::PICC_Select(	Uid *uid,			///< Pointer to Uid struct
 
 	return STATUS_OK;
 } // End PICC_Select()
+
+/**
+ * Sets the SEL byte for the Cascade Level and finds out whether the Cascade Tag goes in byte 2.
+ */
+MFRC522::StatusCode MFRC522::PICC_SelectLevelStart(byte cascadeLevel, const Uid *target, byte validBits,
+											std::array<byte, 9>& buffer, byte& uidIndex, bool& useCascadeTag) {
+	switch (cascadeLevel) {
+		case 1:
+			buffer[0] = PICC_CMD_SEL_CL1;
+			uidIndex = 0;
+			useCascadeTag = validBits && target->size > 4;	// When we know that the UID has more than 4 bytes
+			return STATUS_OK;
+
+		case 2:
+			buffer[0] = PICC_CMD_SEL_CL2;
+			uidIndex = 3;
+			useCascadeTag = validBits && target->size > 7;	// When we know that the UID has more than 7 bytes
+			return STATUS_OK;
+
+		case 3:
+			buffer[0] = PICC_CMD_SEL_CL3;
+			uidIndex = 6;
+			useCascadeTag = false;						// Never used in CL3.
+			return STATUS_OK;
+
+		default:
+			return STATUS_INTERNAL_ERROR;
+	}
+} // End PICC_SelectLevelStart()
+
+/**
+ * Copies the known bits of this Cascade Level from uid->uidByte[] to buffer[] (after the Cascade Tag, if used).
+ *
+ * @return The number of known bits in this Cascade Level, the Cascade Tag's 8 bits included.
+ */
+int8_t MFRC522::PICC_SelectCopyKnownBits(const Uid *uid, byte validBits, byte uidIndex, bool useCascadeTag,
+										std::array<byte, 9>& buffer) {
+	// How many UID bits are known in this Cascade Level?
+	int8_t currentLevelKnownBits = validBits - (8 * uidIndex);
+	if (currentLevelKnownBits < 0) {
+		currentLevelKnownBits = 0;
+	}
+	byte index = 2; // destination index in buffer[]
+	if (useCascadeTag) {
+		buffer[index++] = PICC_CMD_CT;
+	}
+	byte bytesToCopy = currentLevelKnownBits / 8 + (currentLevelKnownBits % 8 ? 1 : 0); // The number of bytes needed to represent the known bits for this level.
+	byte maxBytes = useCascadeTag ? 3 : 4; // Max 4 bytes in each Cascade Level. Only 3 left if we use the Cascade Tag
+	if (bytesToCopy > maxBytes) {
+		bytesToCopy = maxBytes;
+	}
+	for (byte count = 0; count < bytesToCopy; count++) {
+		buffer[index++] = uid->uidByte[uidIndex + count];
+	}
+	// Now that the data has been copied we need to include the 8 bits in CT in currentLevelKnownBits
+	if (useCascadeTag) {
+		currentLevelKnownBits += 8;
+	}
+	return currentLevelKnownBits;
+} // End PICC_SelectCopyKnownBits()
+
+/**
+ * Repeats ANTICOLLISION until all UID bits of the Cascade Level are known, then SELECTs - max 32 iterations.
+ * On success responseBuffer, responseLength and txLastBits describe the SAK received.
+ */
+MFRC522::StatusCode MFRC522::PICC_SelectAnticollision(std::array<byte, 9>& buffer, int8_t currentLevelKnownBits,
+													byte*& responseBuffer, byte& responseLength, byte& txLastBits) {
+	while (true) {
+		byte bufferUsed;	// The number of bytes used in the buffer, ie the number of bytes to transfer to the FIFO.
+		// Find out how many bits and bytes to send and receive.
+		if (currentLevelKnownBits >= 32) { // All UID bits in this Cascade Level are known. This is a SELECT.
+			buffer[1] = 0x70; // NVB - Number of Valid Bits: Seven whole bytes
+			// Calculate BCC - Block Check Character
+			buffer[6] = buffer[2] ^ buffer[3] ^ buffer[4] ^ buffer[5];
+			// Calculate CRC_A
+			MFRC522::StatusCode crc = PCD_CalculateCRC(buffer.data(), 7, &buffer[7]);
+			if (crc != STATUS_OK) {
+				return crc;
+			}
+			txLastBits		= 0; // 0 => All 8 bits are valid.
+			bufferUsed		= 9;
+			// Store response in the last 3 bytes of buffer (BCC and CRC_A - not needed after tx)
+			responseBuffer	= &buffer[6];
+			responseLength	= 3;
+		}
+		else { // This is an ANTICOLLISION.
+			txLastBits		= currentLevelKnownBits % 8;
+			byte count		= currentLevelKnownBits / 8;	// Number of whole bytes in the UID part.
+			byte index		= 2 + count;					// Number of whole bytes: SEL + NVB + UIDs
+			buffer[1]		= (index << 4) + txLastBits;	// NVB - Number of Valid Bits
+			bufferUsed		= index + (txLastBits ? 1 : 0);
+			// Store response in the unused part of buffer
+			responseBuffer	= &buffer[index];
+			responseLength	= buffer.size() - index;
+		}
+
+		// Set bit adjustments
+		byte rxAlign = txLastBits;	// Used in BitFramingReg. Defines the bit position for the first bit received.
+		PCD_WriteRegister(BitFramingReg, (rxAlign << 4) + txLastBits);	// RxAlign = BitFramingReg[6..4]. TxLastBits = BitFramingReg[2..0]
+
+		// Transmit the buffer and receive the response.
+		MFRC522::StatusCode result = PCD_TransceiveData(buffer.data(), bufferUsed, responseBuffer, &responseLength, &txLastBits, rxAlign);
+		if (result == STATUS_COLLISION) { // More than one PICC in the field => collision.
+			result = PICC_ResolveCollision(buffer, currentLevelKnownBits);
+			if (result != STATUS_OK) {
+				return result;
+			}
+		}
+		else if (result != STATUS_OK) {
+			return result;
+		}
+		else if (currentLevelKnownBits >= 32) { // This was a SELECT.
+			return STATUS_OK;
+		}
+		else { // This was an ANTICOLLISION.
+			// We now have all 32 bits of the UID in this Cascade Level
+			currentLevelKnownBits = 32;
+			// Run loop again to do the SELECT.
+		}
+	}
+} // End PICC_SelectAnticollision()
+
+/**
+ * After a collision, chooses the PICC with the colliding bit set and records how many bits are now known.
+ */
+MFRC522::StatusCode MFRC522::PICC_ResolveCollision(std::array<byte, 9>& buffer, int8_t& currentLevelKnownBits) {
+	byte valueOfCollReg = PCD_ReadRegister(CollReg); // CollReg[7..0] bits are: ValuesAfterColl reserved CollPosNotValid CollPos[4:0]
+	if (valueOfCollReg & 0x20) { // CollPosNotValid
+		return STATUS_COLLISION; // Without a valid collision position we cannot continue
+	}
+	byte collisionPos = valueOfCollReg & 0x1F; // Values 0-31, 0 means bit 32.
+	if (collisionPos == 0) {
+		collisionPos = 32;
+	}
+	if (collisionPos <= currentLevelKnownBits) { // No progress - should not happen
+		return STATUS_INTERNAL_ERROR;
+	}
+	// Choose the PICC with the bit set.
+	currentLevelKnownBits = collisionPos;
+	byte count		= (currentLevelKnownBits - 1) % 8; // The bit to modify
+	byte index		= 1 + (currentLevelKnownBits / 8) + (count ? 1 : 0); // First byte is index 0.
+	buffer[index]	|= (1 << count);
+	return STATUS_OK;
+} // End PICC_ResolveCollision()
+
+/**
+ * Checks the SAK (Select Acknowledge): exactly 24 bits (1 byte + CRC_A) with a correct CRC_A.
+ */
+MFRC522::StatusCode MFRC522::PICC_CheckSAK(std::array<byte, 9>& buffer, byte *responseBuffer, byte responseLength,
+										byte txLastBits) {
+	if (responseLength != 3 || txLastBits != 0) { // SAK must be exactly 24 bits (1 byte + CRC_A).
+		return STATUS_ERROR;
+	}
+	// Verify CRC_A - do our own calculation and store the control in buffer[2..3] - those bytes are not needed anymore.
+	MFRC522::StatusCode result = PCD_CalculateCRC(responseBuffer, 1, &buffer[2]);
+	if (result != STATUS_OK) {
+		return result;
+	}
+	if ((buffer[2] != responseBuffer[1]) || (buffer[3] != responseBuffer[2])) {
+		return STATUS_CRC_WRONG;
+	}
+	return STATUS_OK;
+} // End PICC_CheckSAK()
 
 /**
  * Instructs a PICC in state ACTIVE(*) to go to state HALT.
@@ -1400,6 +1455,61 @@ void MFRC522::PICC_DumpMifareClassicToSerial(	Uid *uid,			///< Pointer to Uid st
 	PCD_StopCrypto1();
 } // End PICC_DumpMifareClassicToSerial()
 
+namespace {
+
+// "  SS   BBB  " (sector number on the sector trailer's line only, then the block number).
+void dump_line_prefix(std::ostringstream& oss, byte sector, byte blockAddr, bool isSectorTrailer) {
+	if (isSectorTrailer) {
+		oss << (sector < 10 ? "   " : "  ") << static_cast<int>(sector) << "   ";
+	} else {
+		oss << "       ";
+	}
+	const char* padding = " ";
+	if (blockAddr < 10) {
+		padding = "   ";
+	} else if (blockAddr < 100) {
+		padding = "  ";
+	}
+	oss << padding << static_cast<int>(blockAddr) << "  ";
+}
+
+// The 16 data bytes in hex, in groups of four.
+void dump_block_bytes(std::ostringstream& oss, const byte* buffer) {
+	oss << std::hex << std::setfill('0');
+	for (byte index = 0; index < 16; index++) {
+		oss << " " << std::setw(2) << static_cast<int>(buffer[index]);
+		if ((index % 4) == 3) {
+			oss << " ";
+		}
+	}
+}
+
+// Fills g[0..3] with the access bits [C1 C2 C3] of a sector trailer; returns true
+// when the inverted copies of the nibbles do not match.
+bool decode_access_bits(const byte* buffer, byte* g) {
+	byte c1  = buffer[7] >> 4;
+	byte c2  = buffer[8] & 0xF;
+	byte c3  = buffer[8] >> 4;
+	byte c1_ = buffer[6] & 0xF;
+	byte c2_ = buffer[6] >> 4;
+	byte c3_ = buffer[7] & 0xF;
+	g[0] = ((c1 & 1) << 2) | ((c2 & 1) << 1) | ((c3 & 1) << 0);
+	g[1] = ((c1 & 2) << 1) | ((c2 & 2) << 0) | ((c3 & 2) >> 1);
+	g[2] = ((c1 & 4) << 0) | ((c2 & 4) >> 1) | ((c3 & 4) >> 2);
+	g[3] = ((c1 & 8) >> 1) | ((c2 & 8) >> 2) | ((c3 & 8) >> 3);
+	return (c1 != (~c1_ & 0xF)) || (c2 != (~c2_ & 0xF)) || (c3 != (~c3_ & 0xF));
+}
+
+void dump_access_bits(std::ostringstream& oss, byte bits, bool invertedError) {
+	oss << std::dec;
+	oss << " [ " << ((bits >> 2) & 1) << " " << ((bits >> 1) & 1) << " " << (bits & 1) << " ] ";
+	if (invertedError) {
+		oss << " Inverted access bits did not match! ";
+	}
+}
+
+}  // namespace
+
 /**
  * Dumps memory contents of a sector of a MIFARE Classic PICC.
  * Uses PCD_Authenticate(), MIFARE_Read() and PCD_StopCrypto1.
@@ -1422,8 +1532,6 @@ void MFRC522::PICC_DumpMifareClassicSectorToSerial(Uid *uid,			///< Pointer to U
 	//		g[0]	Access bits for block 0 (for sectors 0-31) or blocks 0-4 (for sectors 32-39)
 	// Each group has access bits [C1 C2 C3]. In this code C1 is MSB and C3 is LSB.
 	// The four CX bits are stored together in a nible cx and an inverted nible cx_.
-	byte c1, c2, c3;		// Nibbles
-	byte c1_, c2_, c3_;		// Inverted nibbles
 	bool invertedError;		// True if one of the inverted nibbles did not match
 	byte g[4];				// Access bits for each of the four groups.
 	byte group;				// 0-3 - active group for access bits
@@ -1450,42 +1558,14 @@ void MFRC522::PICC_DumpMifareClassicSectorToSerial(Uid *uid,			///< Pointer to U
 	invertedError = false;	// Avoid "unused variable" warning.
 	for (int8_t blockOffset = no_of_blocks - 1; blockOffset >= 0; blockOffset--) {
 		blockAddr = firstBlock + blockOffset;
-		// Sector number - only on first line
 		std::ostringstream oss;
-		if (isSectorTrailer) {
-			if(sector < 10) {
-				oss << "   "; // Pad with spaces
-			}
-			else {
-				oss << "  "; // Pad with spaces
-			}
-			oss << (int)sector;
-
-			oss <<  "   ";
-		}
-		else {
-			oss << "       ";
-		}
-		// Block number
-		if(blockAddr < 10) {
-			oss << "   "; // Pad with spaces
-		}
-		else {
-			if(blockAddr < 100) {
-				oss << "  "; // Pad with spaces
-			}
-			else {
-				oss << " "; // Pad with spaces
-			}
-		}
-		oss << (int) blockAddr;
-		oss << "  ";
+		dump_line_prefix(oss, sector, blockAddr, isSectorTrailer);
 		// Establish encrypted communications before reading the first block
 		if (isSectorTrailer) {
 			status = PCD_Authenticate(PICC_CMD_MF_AUTH_KEY_A, firstBlock, key, uid);
 			if (status != STATUS_OK) {
 				oss << "PCD_Authenticate() failed: ";
-				oss << (int) MFRC522Debug::GetStatusCodeName(status);
+				oss << MFRC522Debug::GetStatusCodeName(status);
 				ESP_LOGD(LOG_TAG, "%s", oss.str().c_str());
 				return;
 			}
@@ -1495,32 +1575,14 @@ void MFRC522::PICC_DumpMifareClassicSectorToSerial(Uid *uid,			///< Pointer to U
 		status = MIFARE_Read(blockAddr, buffer, &byteCount);
 		if (status != STATUS_OK) {
 			oss << "MIFARE_Read() failed: ";
-			oss << (int)MFRC522Debug::GetStatusCodeName(status);
+			oss << MFRC522Debug::GetStatusCodeName(status);
 			ESP_LOGD(LOG_TAG, "%s", oss.str().c_str());
 			continue;
 		}
-		// Dump data
-		oss << std::hex << std::setfill('0');
-		for (byte index = 0; index < 16; index++) {
-			oss << " " << std::setw(2) << (int)buffer[index];
-
-			if ((index % 4) == 3) {
-				oss << " ";
-			}
-		}
+		dump_block_bytes(oss, buffer);
 		// Parse sector trailer data
 		if (isSectorTrailer) {
-			c1  = buffer[7] >> 4;
-			c2  = buffer[8] & 0xF;
-			c3  = buffer[8] >> 4;
-			c1_ = buffer[6] & 0xF;
-			c2_ = buffer[6] >> 4;
-			c3_ = buffer[7] & 0xF;
-			invertedError = (c1 != (~c1_ & 0xF)) || (c2 != (~c2_ & 0xF)) || (c3 != (~c3_ & 0xF));
-			g[0] = ((c1 & 1) << 2) | ((c2 & 1) << 1) | ((c3 & 1) << 0);
-			g[1] = ((c1 & 2) << 1) | ((c2 & 2) << 0) | ((c3 & 2) >> 1);
-			g[2] = ((c1 & 4) << 0) | ((c2 & 4) >> 1) | ((c3 & 4) >> 2);
-			g[3] = ((c1 & 8) >> 1) | ((c2 & 8) >> 2) | ((c3 & 8) >> 3);
+			invertedError = decode_access_bits(buffer, g);
 			isSectorTrailer = false;
 		}
 
@@ -1535,12 +1597,7 @@ void MFRC522::PICC_DumpMifareClassicSectorToSerial(Uid *uid,			///< Pointer to U
 		}
 
 		if (firstInGroup) {
-			// Print access bits
-			oss << std::dec;
-			oss << " [ " << (int)((g[group] >> 2) & 1) << " " << (int)((g[group] >> 1) & 1) << " " << (int) ((g[group] >> 0) & 1) << " ] ";
-			if (invertedError) {
-				oss << " Inverted access bits did not match! ";
-			}
+			dump_access_bits(oss, g[group], invertedError);
 		}
 
 		if (group != 3 && (g[group] == 1 || g[group] == 6)) { // Not a sector trailer, a value block
@@ -1571,7 +1628,7 @@ void MFRC522::PICC_DumpMifareUltralightToSerial() {
 		status = MIFARE_Read(page, buffer, &byteCount);
 		if (status != STATUS_OK) {
 			oss << "MIFARE_Read() failed: ";
-			oss << std::dec << (int) MFRC522Debug::GetStatusCodeName(status);
+			oss << std::dec << MFRC522Debug::GetStatusCodeName(status);
 			ESP_LOGD(LOG_TAG, "%s", oss.str().c_str());
 			break;
 		}

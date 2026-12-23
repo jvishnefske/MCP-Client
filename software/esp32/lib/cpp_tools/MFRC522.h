@@ -75,6 +75,8 @@
 #ifndef MFRC522_h
 #define MFRC522_h
 
+#include <array>
+
 
 
 #include <stdint.h>
@@ -404,7 +406,7 @@ public:
 	virtual bool PICC_IsNewCardPresent();
 	virtual bool PICC_ReadCardSerial();
 
-protected:
+private:
 	// Pins
 	byte _chipSelectPin;		// Arduino pin connected to MFRC522's SPI slave select input (Pin 24, NSS, active low)
 	byte _resetPowerDownPin;	// Arduino pin connected to MFRC522's reset and power down input (Pin 6, NRSTPD, active low)
@@ -412,6 +414,18 @@ protected:
 
 	// Functions for communicating with MIFARE PICCs
 	StatusCode MIFARE_TwoStepHelper(byte command, byte blockAddr, int32_t data);
+	// Steps of PCD_CommunicateWithPICC
+	StatusCode PCD_WaitForIrq(byte waitIRq);
+	StatusCode PCD_CheckResponseCRC(byte *backData, byte backLen, byte validBits);
+	// Steps of PICC_Select
+	StatusCode PICC_SelectLevelStart(byte cascadeLevel, const Uid *target, byte validBits, std::array<byte, 9>& buffer,
+									byte& uidIndex, bool& useCascadeTag);
+	static int8_t PICC_SelectCopyKnownBits(const Uid *uid, byte validBits, byte uidIndex, bool useCascadeTag,
+										std::array<byte, 9>& buffer);
+	StatusCode PICC_SelectAnticollision(std::array<byte, 9>& buffer, int8_t currentLevelKnownBits, byte*& responseBuffer,
+										byte& responseLength, byte& txLastBits);
+	StatusCode PICC_ResolveCollision(std::array<byte, 9>& buffer, int8_t& currentLevelKnownBits);
+	StatusCode PICC_CheckSAK(std::array<byte, 9>& buffer, byte *responseBuffer, byte responseLength, byte txLastBits);
 	SPI m_spi;
 };
 
