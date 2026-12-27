@@ -4,6 +4,7 @@
 #   cmake -S host -B build-host -DCMAKE_CXX_COMPILER=clang++ -DMCP_SANITIZE=ON
 #   cmake --build build-host && ctest --test-dir build-host --output-on-failure
 #   cmake -S host -B build-fuzz -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DMCP_FUZZ=ON
+#   cmake -S host -B build-cov -DCMAKE_CXX_COMPILER=g++ -DMCP_COVERAGE=ON   (gcov data for gcovr)
 cmake_minimum_required(VERSION 3.16)
 project(mcp_client_host C CXX)
 
@@ -14,6 +15,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(MCP_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
 option(MCP_FUZZ "Build libFuzzer targets (clang only)" OFF)
+option(MCP_COVERAGE "Build the protocol library and tests with gcov line coverage (gcc)" OFF)
 
 include(FetchContent)
 FetchContent_Declare(cjson
@@ -43,6 +45,10 @@ add_library(mcp_protocol STATIC ${LIB_DIR}/mcp_protocol.cpp)
 target_include_directories(mcp_protocol PUBLIC ${LIB_DIR})
 target_compile_options(mcp_protocol PRIVATE -Wall -Wextra -Werror -g)
 target_link_libraries(mcp_protocol PUBLIC cjson)
+if(MCP_COVERAGE)
+  target_compile_options(mcp_protocol PRIVATE --coverage -O0)
+  target_link_options(mcp_protocol PUBLIC --coverage)
+endif()
 
 enable_testing()
 add_executable(protocol_tests test_protocol.cpp)
