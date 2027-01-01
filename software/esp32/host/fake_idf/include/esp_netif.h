@@ -5,10 +5,13 @@
 #include "esp_err.h"
 #include "esp_event.h"
 
-typedef struct esp_netif_obj esp_netif_t;
+struct esp_netif_obj;
+using esp_netif_t = esp_netif_obj;
 
 extern const esp_event_base_t IP_EVENT;
-typedef enum { IP_EVENT_STA_GOT_IP, IP_EVENT_STA_LOST_IP } ip_event_t;
+using ip_event_t = int32_t;  // an enumeration in ESP-IDF; event ids are int32_t
+constexpr ip_event_t IP_EVENT_STA_GOT_IP = 0;
+constexpr ip_event_t IP_EVENT_STA_LOST_IP = 1;
 
 esp_err_t esp_netif_init(void);
 esp_netif_t* esp_netif_create_default_wifi_sta(void);

@@ -97,7 +97,7 @@ void TestInit(Checker& t) {
   t.check(chip.regs[kTReloadRegH] == 0x03 && chip.regs[kTReloadRegL] == 0xE8);  // 25 ms timeout
   t.check(chip.regs[kTxASKReg] == 0x40 && chip.regs[kModeReg] == 0x3D);
   t.check((chip.regs[kTxControlReg] & 0x03) == 0x03);  // antenna on
-  t.check(fake_idf::st().spi_devices == 1);
+  t.check(fake_idf::st().spi.devices == 1);
 
   // A reset pin held low (power down): the library releases it for a hard reset instead.
   fake_idf::reset();
@@ -105,15 +105,15 @@ void TestInit(Checker& t) {
   MFRC522 reader2{};
   reader2.PCD_Init(5, 4);
   t.check(chip2.soft_resets == 0);
-  t.check(fake_idf::st().gpio_level[4] == 1);
-  t.check(fake_idf::st().gpio_direction[4] == GPIO_MODE_OUTPUT);
-  t.check(fake_idf::st().delayed_ticks == 5);  // 50 ms oscillator start-up
+  t.check(fake_idf::st().gpio.level[4] == 1);
+  t.check(fake_idf::st().gpio.direction[4] == GPIO_MODE_OUTPUT);
+  t.check(fake_idf::st().clock.delayed_ticks == 5);  // 50 ms oscillator start-up
 
   // Reset pin already high: soft reset.
   fake_idf::reset();
   mfrc522_sim chip3;
   MFRC522 reader3{};
-  fake_idf::st().gpio_level[4] = 1;
+  fake_idf::st().gpio.level[4] = 1;
   reader3.PCD_Init(5, 4);
   t.check(chip3.soft_resets == 1);
 }

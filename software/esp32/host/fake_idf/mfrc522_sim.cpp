@@ -217,11 +217,11 @@ bool iso14443a_card::authenticate(uint8_t command, uint8_t block, const uint8_t*
 
 mfrc522_sim::mfrc522_sim() {
     reset_registers();
-    st().spi_device = [this](uint8_t* bytes, size_t length) { on_spi(bytes, length); };
+    st().spi.device = [this](uint8_t* bytes, size_t length) { on_spi(bytes, length); };
 }
 
 mfrc522_sim::~mfrc522_sim() {
-    st().spi_device = nullptr;
+    st().spi.device = nullptr;
 }
 
 void mfrc522_sim::reset_registers() {

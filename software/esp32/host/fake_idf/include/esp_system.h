@@ -6,14 +6,15 @@
 
 #include "esp_err.h"
 
-typedef enum { CHIP_ESP32 = 1 } esp_chip_model_t;
+using esp_chip_model_t = int;  // an enumeration in ESP-IDF
+constexpr esp_chip_model_t CHIP_ESP32 = 1;
 
-typedef struct {
+struct esp_chip_info_t {
     esp_chip_model_t model;
     uint32_t features;
     uint8_t cores;
     uint8_t revision;
-} esp_chip_info_t;
+};
 
 void esp_chip_info(esp_chip_info_t* out_info);
 const char* esp_get_idf_version(void);
