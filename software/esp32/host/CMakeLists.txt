@@ -1,5 +1,5 @@
 # Host build of the MCP client's protocol helpers (lib/mcp_client/mcp_protocol)
-# for unit tests and libFuzzer targets. cJSON is pinned to v1.7.15, the
+# for unit tests and libFuzzer targets, and of the rest of the firmware for its host tests. cJSON is pinned to v1.7.15, the
 # version ESP-IDF v4.4.5 (espressif32@5.4.0) ships.
 #   cmake -S host -B build-host -DCMAKE_CXX_COMPILER=clang++ -DMCP_SANITIZE=ON
 #   cmake --build build-host && ctest --test-dir build-host --output-on-failure
@@ -57,6 +57,49 @@ set_target_properties(protocol_tests PROPERTIES CXX_STANDARD 20)
 target_compile_options(protocol_tests PRIVATE -Wall -Wextra -Werror -g)
 target_link_libraries(protocol_tests PRIVATE mcp_protocol)
 add_test(NAME protocol_tests COMMAND protocol_tests)
+
+# The rest of the firmware (src/, lib/cpp_tools, lib/mcp_client) built against host stand-ins for the
+# ESP-IDF APIs it calls (fake_idf/include), with a simulated MFRC522 reader and cards (fake_idf/mfrc522_sim).
+# The stand-ins exist only in this test build; the firmware itself is compiled unchanged.
+set(FW_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
+add_library(firmware_host STATIC
+  ${FW_DIR}/src/mcp_api.cpp
+  ${FW_DIR}/src/mcp_config.cpp
+  ${FW_DIR}/src/wifi_client_main.cpp
+  ${FW_DIR}/lib/cpp_tools/GeneralUtils.cpp
+  ${FW_DIR}/lib/cpp_tools/GPIO.cpp
+  ${FW_DIR}/lib/cpp_tools/MFRC522.cpp
+  ${FW_DIR}/lib/cpp_tools/MRFC522Debug.cpp
+  ${FW_DIR}/lib/cpp_tools/SPI.cpp
+  ${FW_DIR}/lib/mcp_client/light.cpp
+  ${FW_DIR}/lib/mcp_client/reader.cpp
+  ${FW_DIR}/lib/mcp_client/switch.cpp)
+# ESP-IDF v4.4 compiles the firmware as gnu++11.
+set_target_properties(firmware_host PROPERTIES CXX_EXTENSIONS ON)
+target_include_directories(firmware_host PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/fake_idf/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/fake_idf
+  ${FW_DIR}/src
+  ${FW_DIR}/lib/cpp_tools
+  ${FW_DIR}/lib/mcp_client)
+target_compile_options(firmware_host PRIVATE -g)
+target_link_libraries(firmware_host PUBLIC mcp_protocol)
+if(MCP_COVERAGE)
+  target_compile_options(firmware_host PRIVATE --coverage -O0)
+  target_link_options(firmware_host PUBLIC --coverage)
+endif()
+
+add_executable(firmware_tests
+  test_firmware.cpp
+  test_mfrc522.cpp
+  test_general_utils.cpp
+  test_client.cpp
+  fake_idf/fake_idf.cpp
+  fake_idf/mfrc522_sim.cpp)
+set_target_properties(firmware_tests PROPERTIES CXX_STANDARD 20)
+target_compile_options(firmware_tests PRIVATE -Wall -Wextra -Werror -g)
+target_link_libraries(firmware_tests PRIVATE firmware_host)
+add_test(NAME firmware_tests COMMAND firmware_tests)
 
 if(MCP_FUZZ)
   foreach(target fuzz_verify_response fuzz_urls fuzz_uid_format)
