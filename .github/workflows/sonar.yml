@@ -4,7 +4,7 @@ name: SonarCloud
 # Needs the SONAR_TOKEN secret and automatic analysis turned off in SonarCloud.
 on:
   push:
-    branches: [client-3.0]
+    branches: [client-3.0, scratch/sonar-cfamily]
   pull_request:
     # ready_for_review re-runs the scan when a draft is marked ready.
     types: [opened, synchronize, reopened, ready_for_review]
