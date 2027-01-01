@@ -8,6 +8,8 @@
 sdkconfig
 sdkconfig.*
 !sdkconfig.defaults
+# The host tests' stand-in for the generated header (Kconfig defaults only).
+!host/fake_idf/include/sdkconfig.h
 build/
 /CMakeLists.txt
 /src/CMakeLists.txt
