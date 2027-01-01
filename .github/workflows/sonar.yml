@@ -32,6 +32,91 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      # Every tracked file must be indexed exactly once, and C/C++ as main code: the CFamily analyzer
+      # disregards sonar.tests, so C/C++ listed there would silently get no analysis.
+      - name: SonarCloud scope
+        run: |
+          python3 - <<'PY'
+          # SonarCloud scope check: every tracked file is indexed exactly once, and every C/C++ file as main
+          # code, because the CFamily analyzer disregards sonar.tests (a C/C++ file listed there gets no
+          # analysis). Reads sonar-project.properties and `git ls-files`; exits 1 on any problem.
+          import re
+          import subprocess
+          import sys
+
+          CFAMILY = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ino", ".ipp", ".tpp", ".inl")
+
+
+          def read_properties(path):
+              props, logical = {}, ""
+              with open(path, encoding="utf-8") as handle:
+                  for raw in handle:
+                      line = raw.strip()
+                      if not logical and (not line or line.startswith(("#", "!"))):
+                          continue
+                      if line.endswith("\\"):
+                          logical += line[:-1]
+                          continue
+                      key, _, value = (logical + line).partition("=")
+                      props[key.strip()] = value.strip()
+                      logical = ""
+              return props
+
+
+          def entries(props, key):
+              return [item.strip() for item in props.get(key, "").split(",") if item.strip()]
+
+
+          def glob_to_regex(pattern):
+              out, i = [], 0
+              while i < len(pattern):
+                  if pattern.startswith("**/", i):
+                      out.append("(?:.*/)?")
+                      i += 3
+                  elif pattern.startswith("**", i):
+                      out.append(".*")
+                      i += 2
+                  elif pattern[i] in "*?":
+                      out.append("[^/]*" if pattern[i] == "*" else "[^/]")
+                      i += 1
+                  else:
+                      out.append(re.escape(pattern[i]))
+                      i += 1
+              return re.compile("".join(out) + r"\Z")
+
+
+          def in_set(path, props, roots_key, incl_key, excl_key):
+              roots = entries(props, roots_key)
+              if not any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots):
+                  return False
+              inclusions = [glob_to_regex(p) for p in entries(props, incl_key)]
+              if inclusions and not any(rx.match(path) for rx in inclusions):
+                  return False
+              return not any(glob_to_regex(p).match(path) for p in entries(props, excl_key))
+
+
+          def main():
+              props = read_properties("sonar-project.properties")
+              files = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True, text=True).stdout
+              found = []
+              for path in filter(None, files.split("\0")):
+                  main_set = in_set(path, props, "sonar.sources", "sonar.inclusions", "sonar.exclusions")
+                  test_set = in_set(path, props, "sonar.tests", "sonar.test.inclusions", "sonar.test.exclusions")
+                  if main_set and test_set:
+                      found.append(f"{path}: indexed as both main and test code")
+                  elif not (main_set or test_set):
+                      found.append(f"{path}: in neither sonar.sources nor sonar.tests, so never analysed")
+                  elif path.lower().endswith(CFAMILY) and not main_set:
+                      found.append(f"{path}: C/C++ in sonar.tests, which the CFamily analyzer disregards")
+              for message in found:
+                  print(message, file=sys.stderr)
+              if found:
+                  sys.exit(f"{len(found)} file(s) break the SonarCloud scope in sonar-project.properties")
+              print("every tracked file is indexed exactly once, C/C++ as main code")
+
+
+          main()
+          PY
       - name: Install tools
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q ninja-build
