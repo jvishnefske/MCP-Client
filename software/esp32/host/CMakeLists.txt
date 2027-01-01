@@ -97,6 +97,7 @@ add_executable(firmware_tests
   test_mfrc522.cpp
   test_general_utils.cpp
   test_client.cpp
+  test_fake_idf.cpp
   fake_idf/fake_idf.cpp
   fake_idf/mfrc522_sim.cpp)
 set_target_properties(firmware_tests PROPERTIES CXX_STANDARD 23)

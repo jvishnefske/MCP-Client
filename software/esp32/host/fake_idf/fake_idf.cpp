@@ -183,10 +183,10 @@ conversion read_conversion(std::string_view format, size_t& pos) {
 }
 
 std::string digits(unsigned long long value, unsigned base, bool upper) {
+    const std::string_view digit_chars = upper ? "0123456789ABCDEF" : "0123456789abcdef";
     std::string out;
     do {
-        const auto digit = static_cast<unsigned>(value % base);
-        out.insert(out.begin(), static_cast<char>(digit < 10 ? '0' + digit : (upper ? 'A' : 'a') + digit - 10));
+        out.insert(out.begin(), digit_chars[value % base]);
         value /= base;
     } while (value != 0);
     return out;
@@ -453,7 +453,7 @@ esp_err_t spi_device_transmit(spi_device_handle_t, spi_transaction_t* trans_desc
     std::vector<uint8_t> buffer(bytes);
     memcpy(buffer.data(), trans_desc->tx_buffer, bytes);
     if (st().spi.device) {
-        st().spi.device(buffer.data(), bytes);
+        st().spi.device(buffer);
     } else {
         std::fill(buffer.begin(), buffer.end(), 0);  // nothing drives MISO
     }

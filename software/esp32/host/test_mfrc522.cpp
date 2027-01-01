@@ -2,6 +2,7 @@
 // and cards in fake_idf/mfrc522_sim.
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -42,7 +43,7 @@ picc_reply Reply(std::vector<uint8_t> data, uint8_t last_bits = 0) {
 }
 
 picc_reply WithCrc(std::vector<uint8_t> data) {
-  std::array<uint8_t, 2> crc = fake_idf::crc_a(data.data(), data.size());
+  std::array<uint8_t, 2> crc = fake_idf::crc_a(data);
   data.push_back(crc[0]);
   data.push_back(crc[1]);
   return Reply(std::move(data));
@@ -55,17 +56,27 @@ std::array<uint8_t, 16> SectorTrailer(uint8_t b6, uint8_t b7, uint8_t b8) {
 // A MIFARE value block holding value at block address addr.
 std::array<uint8_t, 16> ValueBlock(uint32_t value, uint8_t addr) {
   std::array<uint8_t, 16> b{};
-  for (int i = 0; i < 4; i++) {
-    auto byte = static_cast<uint8_t>(value >> (8 * i));
-    b[i] = byte;
-    b[4 + i] = static_cast<uint8_t>(~byte);
-    b[8 + i] = byte;
+  const auto inverted = [](std::byte byte) { return std::to_integer<uint8_t>(~byte); };
+  for (size_t i = 0; i < 4; i++) {
+    const std::byte byte{static_cast<uint8_t>(value >> (8 * i))};
+    b[i] = std::to_integer<uint8_t>(byte);
+    b[4 + i] = inverted(byte);
+    b[8 + i] = std::to_integer<uint8_t>(byte);
   }
   b[12] = addr;
-  b[13] = static_cast<uint8_t>(~addr);
+  b[13] = inverted(std::byte{addr});
   b[14] = addr;
-  b[15] = static_cast<uint8_t>(~addr);
+  b[15] = inverted(std::byte{addr});
   return b;
+}
+
+// A register of the simulated chip, as a number.
+uint8_t Reg(const mfrc522_sim& chip, size_t address) {
+  return std::to_integer<uint8_t>(chip.regs[address]);
+}
+
+bool RegBits(const mfrc522_sim& chip, size_t address, uint8_t mask) {
+  return (chip.regs[address] & std::byte{mask}) == std::byte{mask};
 }
 
 void TestCrcCoprocessor(Checker& t) {
@@ -93,10 +104,10 @@ void TestInit(Checker& t) {
   chip.power_down = true;  // the PowerDown bit reads set for a while after the soft reset
   reader.PCD_Init(5, kNoPin);
   t.check(chip.soft_resets == 1);
-  t.check(chip.regs[kTModeReg] == 0x80 && chip.regs[kTPrescalerReg] == 0xA9);
-  t.check(chip.regs[kTReloadRegH] == 0x03 && chip.regs[kTReloadRegL] == 0xE8);  // 25 ms timeout
-  t.check(chip.regs[kTxASKReg] == 0x40 && chip.regs[kModeReg] == 0x3D);
-  t.check((chip.regs[kTxControlReg] & 0x03) == 0x03);  // antenna on
+  t.check(Reg(chip, kTModeReg) == 0x80 && Reg(chip, kTPrescalerReg) == 0xA9);
+  t.check(Reg(chip, kTReloadRegH) == 0x03 && Reg(chip, kTReloadRegL) == 0xE8);  // 25 ms timeout
+  t.check(Reg(chip, kTxASKReg) == 0x40 && Reg(chip, kModeReg) == 0x3D);
+  t.check(RegBits(chip, kTxControlReg, 0x03));  // antenna on
   t.check(fake_idf::st().spi.devices == 1);
 
   // A reset pin held low (power down): the library releases it for a hard reset instead.
@@ -164,8 +175,8 @@ void TestSelectSingleSizeUid(Checker& t) {
   t.check(card.current == iso14443a_card::state::active);
   // The REQA frame is 7 bits; ANTICOLLISION has NVB 0x20, SELECT 0x70 with BCC and CRC_A.
   const auto& frames = chip.transceived;
-  auto anticollision = std::find_if(frames.begin(), frames.end(),
-                                    [](const std::vector<uint8_t>& f) { return f.size() == 2 && f[0] == 0x93; });
+  auto anticollision =
+      std::ranges::find_if(frames, [](const std::vector<uint8_t>& f) { return f.size() == 2 && f[0] == 0x93; });
   t.check(anticollision != frames.end() && (*anticollision)[1] == 0x20);
   const std::vector<uint8_t>& select = frames.back();
   t.check(select.size() == 9 && select[1] == 0x70 && select[6] == (0x0A ^ 0x1B ^ 0x2C ^ 0x3D));
@@ -195,9 +206,9 @@ void TestSelectCascadedUids(Checker& t) {
     t.check(std::equal(c.uid.begin(), c.uid.end(), reader.uid.uidByte));
     t.check(reader.uid.sak == c.sak);
     // One SELECT per cascade level, CL1 then CL2 (then CL3), each preceded by the Cascade Tag where the UID goes on.
-    size_t selects = std::count_if(chip.transceived.begin(), chip.transceived.end(),
-                                   [](const std::vector<uint8_t>& f) { return f.size() == 9 && f[1] == 0x70; });
-    t.check(selects == (c.uid.size() == 7 ? 2u : 3u));
+    auto selects = std::ranges::count_if(chip.transceived,
+                                         [](const std::vector<uint8_t>& f) { return f.size() == 9 && f[1] == 0x70; });
+    t.check(selects == (c.uid.size() == 7 ? 2 : 3));
     t.check(chip.transceived[2][0] == 0x93 && chip.transceived[2][2] == 0x88);
   }
   t.check(MFRC522::PICC_GetType(0x00) == MFRC522::PICC_TYPE_MIFARE_UL);
@@ -218,7 +229,7 @@ void TestSelectKnownUid(Checker& t) {
   t.check(atqa_size == 2 && atqa[0] == 0x04 && atqa[1] == 0x00);
   MFRC522::Uid known{};
   known.size = 7;
-  std::copy(card.uid.begin(), card.uid.end(), known.uidByte);
+  std::ranges::copy(card.uid, known.uidByte);
   size_t before = chip.transceived.size();
   t.check(reader.PICC_Select(&known, 56) == MFRC522::STATUS_OK);
   t.check(chip.transceived.size() - before == 2);  // SELECT CL1 and SELECT CL2 only
@@ -239,8 +250,8 @@ void TestSelectCollision(Checker& t) {
   t.check(reader.PICC_IsNewCardPresent());
   t.check(reader.PICC_ReadCardSerial());
   t.check(std::equal(card.uid.begin(), card.uid.end(), reader.uid.uidByte));
-  bool partial_anticollision = std::any_of(chip.transceived.begin(), chip.transceived.end(),
-                                           [](const std::vector<uint8_t>& f) { return f.size() == 3 && f[1] == 0x25; });
+  bool partial_anticollision = std::ranges::any_of(
+      chip.transceived, [](const std::vector<uint8_t>& f) { return f.size() == 3 && f[1] == 0x25; });
   t.check(partial_anticollision);
 
   // Collision at "position 0" means bit 32: every bit of the level is then known.
@@ -249,8 +260,12 @@ void TestSelectCollision(Checker& t) {
   iso14443a_card card2 = ClassicCard({0x1B, 0x22, 0x33, 0xC4});
   chip2.card = &card2;
   int anticollisions = 0;
-  chip2.script = [&](const std::vector<uint8_t>& frame, uint8_t bits) {
-    if (frame.size() == 2 && frame[0] == 0x93 && anticollisions++ == 0) {
+  chip2.script = [&anticollisions, &card2](const std::vector<uint8_t>& frame, uint8_t bits) {
+    const bool first_anticollision = frame.size() == 2 && frame[0] == 0x93 && anticollisions == 0;
+    if (frame.size() == 2 && frame[0] == 0x93) {
+      anticollisions++;
+    }
+    if (first_anticollision) {
       picc_reply r = card2.respond(frame, bits);
       r.error = 0x08;
       r.coll = 0x00;
@@ -338,7 +353,7 @@ void TestSelectErrors(Checker& t) {
   t.check(reader.PICC_Select(&uid) == MFRC522::STATUS_TIMEOUT);
   int calculations = 0;
   chip.crc_unit_works = true;
-  chip.script = [&](const std::vector<uint8_t>& frame, uint8_t) {
+  chip.script = [&chip, &calculations](const std::vector<uint8_t>& frame, uint8_t) {
     if (frame[1] == 0x20) {
       return Reply({0x11, 0x22, 0x33, 0x44, 0x11 ^ 0x22 ^ 0x33 ^ 0x44});
     }
@@ -489,14 +504,14 @@ void TestAuthenticateAndRead(Checker& t) {
   size = 18;
   t.check(reader.MIFARE_Read(5, buffer.data(), &size) == MFRC522::STATUS_MIFARE_NACK);  // not authenticated
   MFRC522::MIFARE_Key key{};
-  std::fill(std::begin(key.keyByte), std::end(key.keyByte), 0xFF);
+  std::ranges::fill(key.keyByte, 0xFF);
   t.check(reader.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, 4, &key, &reader.uid) == MFRC522::STATUS_OK);
-  t.check((chip.regs[kStatus2Reg] & 0x08) != 0);
+  t.check(RegBits(chip, kStatus2Reg, 0x08));
   size = 18;
   t.check(reader.MIFARE_Read(5, buffer.data(), &size) == MFRC522::STATUS_OK);
   t.check(size == 18 && std::equal(card.blocks[5].begin(), card.blocks[5].end(), buffer.begin()));
   reader.PCD_StopCrypto1();
-  t.check((chip.regs[kStatus2Reg] & 0x08) == 0);
+  t.check(!RegBits(chip, kStatus2Reg, 0x08));
   key.keyByte[0] = 0x00;
   t.check(reader.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, 4, &key, &reader.uid) == MFRC522::STATUS_TIMEOUT);
   chip.crc_unit_works = false;
@@ -542,14 +557,14 @@ void TestDumpClassic1K(Checker& t) {
   t.check(fake_idf::logged("   3     15  PCD_Authenticate() failed: Timeout in communication."));
   t.check(fake_idf::count_logged("PCD_Authenticate() failed") == 1);
   t.check(card.halts == 1);  // halted before Crypto1 is stopped
-  t.check((chip.regs[kStatus2Reg] & 0x08) == 0);  // Crypto1 stopped afterwards
+  t.check(!RegBits(chip, kStatus2Reg, 0x08));  // Crypto1 stopped afterwards
 
   // A sector whose trailer authenticates but one data block NAKs: the other blocks still dump.
   fake_idf::st().logs.clear();
   card.current = iso14443a_card::state::active;
   card.sector_keys.clear();
   MFRC522::MIFARE_Key key{};
-  std::fill(std::begin(key.keyByte), std::end(key.keyByte), 0xFF);
+  std::ranges::fill(key.keyByte, 0xFF);
   reader.PICC_DumpMifareClassicSectorToSerial(&reader.uid, &key, 13);
   t.check(fake_idf::logged("         53  MIFARE_Read() failed: A MIFARE PICC responded with NAK."));
   t.check(fake_idf::logged("         52   00 00 00 00"));

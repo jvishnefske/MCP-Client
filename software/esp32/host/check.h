@@ -28,5 +28,6 @@ void RunGeneralUtilsTests(Checker& t);
 void RunConfigTests(Checker& t);
 void RunApiTests(Checker& t);
 void RunAppTests(Checker& t);
+void RunFakeIdfTests(Checker& t);
 
 #endif

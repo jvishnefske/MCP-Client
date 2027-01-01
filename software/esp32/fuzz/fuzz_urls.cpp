@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "fuzz_check.h"
 #include "mcp_protocol.h"
@@ -12,23 +13,23 @@ namespace {
 
 constexpr char GUARD = 0x7f;  // written past out_size; must survive every call
 
-void check_url(const std::string& url) {
+void check_url(std::string_view url) {
   fuzz_check(url.size() < MCP_URL_MAX_LEN);
   fuzz_check(url.starts_with("https://"));
-  fuzz_check(url.find_first_of("?#@ \t\r\n\\") == std::string::npos);
+  fuzz_check(url.find_first_of("?#@ \t\r\n\\") == std::string_view::npos);
 }
 
-void check_nfc(const std::string& nfc) {
+void check_nfc(std::string_view nfc) {
   fuzz_check(!nfc.empty());
   fuzz_check(nfc.size() <= MCP_NFC_ID_MAX_LEN);
-  fuzz_check(nfc.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos);
+  fuzz_check(nfc.find_first_not_of("0123456789abcdefABCDEF") == std::string_view::npos);
 }
 
-void check_built(bool ok, const std::string& out, size_t out_size, bool inputs_ok, const std::string& expected) {
+void check_built(bool ok, const std::string& out, size_t out_size, bool inputs_ok, std::string_view expected) {
   fuzz_check(out[out_size] == GUARD);
   if (ok) {
     fuzz_check(inputs_ok);
-    fuzz_check(std::string(out.c_str()) == expected);
+    fuzz_check(std::string_view(out.c_str()) == expected);
   } else if (out_size > 0) {
     fuzz_check(out[0] == '\0');
     fuzz_check(!inputs_ok || expected.size() >= out_size);

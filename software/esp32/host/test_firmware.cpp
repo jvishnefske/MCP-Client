@@ -5,6 +5,7 @@
 
 int main() {
   Checker t;
+  RunFakeIdfTests(t);
   RunMfrc522Tests(t);
   RunGeneralUtilsTests(t);
   RunConfigTests(t);

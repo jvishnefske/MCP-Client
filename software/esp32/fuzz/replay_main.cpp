@@ -29,24 +29,29 @@ bool replay_file(const std::filesystem::path& path) {
   return true;
 }
 
+// Replays path, or every regular file directly in it if it is a directory; returns the number replayed.
+size_t replay_path(const std::filesystem::path& path, bool& ok) {
+  if (!std::filesystem::is_directory(path)) {
+    ok = replay_file(path) && ok;
+    return 1;
+  }
+  size_t replayed = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(path)) {
+    if (entry.is_regular_file()) {
+      ok = replay_file(entry.path()) && ok;
+      ++replayed;
+    }
+  }
+  return replayed;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   size_t replayed = 0;
   bool ok = true;
   for (std::string_view arg : std::vector<std::string_view>(argv + 1, argv + argc)) {
-    const std::filesystem::path path(arg);
-    if (std::filesystem::is_directory(path)) {
-      for (const auto& entry : std::filesystem::directory_iterator(path)) {
-        if (entry.is_regular_file()) {
-          ok = replay_file(entry.path()) && ok;
-          ++replayed;
-        }
-      }
-    } else {
-      ok = replay_file(path) && ok;
-      ++replayed;
-    }
+    replayed += replay_path(std::filesystem::path(arg), ok);
   }
   std::cout << "replayed " << replayed << " input(s)\n";
   return ok && replayed > 0 ? 0 : 1;

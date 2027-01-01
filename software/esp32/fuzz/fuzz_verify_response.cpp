@@ -30,13 +30,13 @@ bool cjson_grants(const std::vector<char>& body) {
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   // Exact-size heap copy without a terminator, so over-reads are caught.
   std::vector<char> body(data, data + size);
+  using enum mcp_auth_result;
   mcp_auth_result result = mcp_parse_verify_response(body.data(), body.size());
-  fuzz_check(result == mcp_auth_result::granted || result == mcp_auth_result::denied ||
-             result == mcp_auth_result::invalid);
+  fuzz_check(result == granted || result == denied || result == invalid);
 
   if (size > MCP_RESPONSE_MAX_LEN) {
-    fuzz_check(result == mcp_auth_result::invalid);
-  } else if (result == mcp_auth_result::granted) {
+    fuzz_check(result == invalid);
+  } else if (result == granted) {
     fuzz_check(cjson_grants(body));
   }
   return 0;

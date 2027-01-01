@@ -63,8 +63,8 @@ void TestStrings(Checker& t) {
   t.check(GeneralUtils::toLower(mixed) == "makeict");
   t.check(GeneralUtils::endsWith("path/", '/'));
   t.check(!GeneralUtils::endsWith("path", '/'));
-  std::array<uint8_t, 4> ip = {192, 168, 1, 20};
-  t.check(GeneralUtils::ipToString(ip.data()) == "192.168.1.20");
+  std::array<uint8_t, 4> ip = {192, 0, 2, 20};  // RFC 5737 documentation address
+  t.check(GeneralUtils::ipToString(ip.data()) == "192.0.2.20");
   t.check(std::string(GeneralUtils::errorToString(ESP_ERR_NVS_NOT_FOUND)) == "ESP_ERR_NVS_NOT_FOUND");
   t.check(std::string(GeneralUtils::errorToString(ESP_ERR_WIFI_SSID)) == "ESP_ERR_WIFI_SSID");
   t.check(std::string(GeneralUtils::errorToString(0x7777)) == "Unknown ESP_ERR error");

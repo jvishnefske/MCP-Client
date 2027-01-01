@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -109,7 +110,7 @@ struct http_state {
 
 // SPI: the device on the bus sees every transaction's bytes and overwrites them with what it answers.
 struct spi_state {
-    std::function<void(uint8_t* bytes, size_t length)> device;
+    std::function<void(std::span<uint8_t> bytes)> device;
     esp_err_t transmit_result = ESP_OK;
     std::set<int> buses_in_use;
     int devices = 0;

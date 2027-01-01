@@ -4,7 +4,9 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "check.h"
@@ -143,15 +145,15 @@ void TestVerify(Checker& t) {
   t.check(fake_idf::logged(", response too long"));
 
   fake_idf::reset();
-  st().http.replies.push_back({ESP_OK, 200, R"({"authorized": "true"})"});
+  st().http.replies.emplace_back(ESP_OK, 200, R"({"authorized": "true"})");
   mcp_api_verify_nfc(cfg, "0a1b2c3d000000");
   t.check(fake_idf::logged("Card accepted"));
   fake_idf::reset();
-  st().http.replies.push_back({ESP_OK, 200, R"({"authorized": "false"})"});
+  st().http.replies.emplace_back(ESP_OK, 200, R"({"authorized": "false"})");
   mcp_api_verify_nfc(cfg, "0a1b2c3d000000");
   t.check(fake_idf::logged("Card denied"));
   fake_idf::reset();
-  st().http.replies.push_back({ESP_OK, 200, R"({"other": 1})"});
+  st().http.replies.emplace_back(ESP_OK, 200, R"({"other": 1})");
   mcp_api_verify_nfc(cfg, "0a1b2c3d000000");
   t.check(fake_idf::logged("Card response invalid"));
 }
@@ -160,8 +162,8 @@ void TestVerifyTransport(Checker& t) {
   const mcp_config_t cfg = ValidConfig();
   // One failed attempt is retried.
   fake_idf::reset();
-  st().http.replies.push_back({ESP_ERR_TIMEOUT, 0, ""});
-  st().http.replies.push_back({ESP_OK, 200, R"({"authorized": "true"})"});
+  st().http.replies.emplace_back(ESP_ERR_TIMEOUT, 0, "");
+  st().http.replies.emplace_back(ESP_OK, 200, R"({"authorized": "true"})");
   t.check(mcp_api_verify_nfc(cfg, "0a1b2c3d") == mcp_auth_result::granted);
   t.check(st().http.requests.size() == 2);
   t.check(fake_idf::logged("Request attempt 1 failed: ESP_ERR_TIMEOUT"));
@@ -178,7 +180,7 @@ void TestVerifyTransport(Checker& t) {
   t.check(fake_idf::logged("Verify failed: ESP_FAIL"));
   fake_idf::reset();
   st().http.set_header_result = ESP_FAIL;
-  st().http.replies.push_back({ESP_OK, 200, R"({"authorized": "true"})"});
+  st().http.replies.emplace_back(ESP_OK, 200, R"({"authorized": "true"})");
   t.check(mcp_api_verify_nfc(cfg, "0a1b2c3d") == mcp_auth_result::invalid);
   t.check(st().http.requests.empty() && st().http.open_clients == 0);
   // A card id that is not hex never reaches the network.
@@ -195,7 +197,7 @@ void TestVerifyTransport(Checker& t) {
   for (size_t chunk : {size_t{1}, size_t{512}}) {
     fake_idf::reset();
     st().http.chunk = chunk;
-    st().http.replies.push_back({ESP_OK, 200, R"({"authorized": "false"})"});
+    st().http.replies.emplace_back(ESP_OK, 200, R"({"authorized": "false"})");
     t.check(mcp_api_verify_nfc(cfg, "0a1b2c3d") == mcp_auth_result::denied);
   }
 }
@@ -203,18 +205,20 @@ void TestVerifyTransport(Checker& t) {
 void TestDeauthorize(Checker& t) {
   mcp_config_t cfg = ValidConfig();
   fake_idf::reset();
-  st().http.replies.push_back({ESP_OK, 200, "{}"});
+  st().http.replies.emplace_back(ESP_OK, 200, "{}");
   t.check(mcp_api_deauthorize(cfg));
   t.check(st().http.requests.size() == 1 && st().http.requests[0].url == kServer + "/api/clients/7/deauthorize");
   t.check(st().http.requests[0].headers.at("Authorization") == "Bearer " + kToken);
   fake_idf::reset();
-  st().http.replies.push_back({ESP_OK, 500, ""});
+  st().http.replies.emplace_back(ESP_OK, 500, "");
   t.check(!mcp_api_deauthorize(cfg));
   t.check(fake_idf::logged("Deauthorize failed: ESP_OK, HTTP 500"));
   fake_idf::reset();
   t.check(!mcp_api_deauthorize(cfg));  // no answer at all
   t.check(st().http.requests.size() == 2);
-  std::strncpy(cfg.server_url.data(), "ftp://mcp", cfg.server_url.size());
+  constexpr std::string_view kFtpServer = "ftp://mcp.example.org";
+  cfg.server_url.fill('\0');
+  std::ranges::copy(kFtpServer, cfg.server_url.begin());
   fake_idf::reset();
   t.check(!mcp_api_deauthorize(cfg));
   t.check(fake_idf::logged("Cannot build deauthorize URL") && st().http.requests.empty());
@@ -224,47 +228,55 @@ void TestDeauthorize(Checker& t) {
 
 // Runs app_main until the scenario's step function throws stop_app. step is called at every
 // 100 ms main-loop delay with the number of that iteration.
+// app_main never returns: only the scenario's stop_app ends it.
+void RunUntilStopped() {
+  bool stopped = false;
+  try {
+    app_main();
+  } catch (const fake_idf::stop_app&) {
+    stopped = true;
+  }
+  st().clock.on_delay = nullptr;
+  if (!stopped) {
+    throw std::logic_error("app_main returned");
+  }
+}
+
 template <typename Step>
 void RunApp(Step step) {
   int iteration = 0;
-  st().clock.on_delay = [&](TickType_t ticks) {
+  st().clock.on_delay = [&iteration, &step](TickType_t ticks) {
     if (ticks == 1) {  // the 10 ms main-loop yield
       step(++iteration);
     }
   };
-  try {
-    app_main();
-  } catch (const fake_idf::stop_app&) {
-    // end of scenario
-  }
-  st().clock.on_delay = nullptr;
+  RunUntilStopped();
 }
 
-size_t CountRequests(const std::string& part) {
-  return std::count_if(st().http.requests.begin(), st().http.requests.end(),
-                       [&](const fake_idf::http_request& r) { return r.url.find(part) != std::string::npos; });
+size_t CountRequests(std::string_view part) {
+  return static_cast<size_t>(std::ranges::count_if(
+      st().http.requests, [part](const fake_idf::http_request& r) { return r.url.contains(part); }));
 }
 
 void TestAppInvalidSettings(Checker& t) {
   fake_idf::reset();
   fake_idf::mfrc522_sim chip;
   int waits = 0;
-  st().clock.on_delay = [&](TickType_t ticks) {
-    if (ticks == 100 && ++waits == 3) {  // the 1 s idle loop of an unprovisioned client
+  st().clock.on_delay = [&waits](TickType_t ticks) {
+    if (ticks != 100) {
+      return;
+    }
+    waits++;
+    if (waits == 3) {  // the 1 s idle loop of an unprovisioned client
       throw fake_idf::stop_app{};
     }
   };
-  try {
-    app_main();
-  } catch (const fake_idf::stop_app&) {
-    // end of scenario
-  }
-  st().clock.on_delay = nullptr;
+  RunUntilStopped();
   t.check(waits == 3);
   t.check(fake_idf::logged("Invalid settings; provision the 'mcp' NVS namespace"));
   t.check(st().gpio.level[kRed] == 1 && st().gpio.level[kYellow] == 0 && st().gpio.level[kGreen] == 0);
   t.check(st().wifi.starts == 0);  // never joins a network with unusable settings
-  t.check(chip.regs[0x2A] == 0x80);  // the reader was initialised (TModeReg TAuto)
+  t.check(chip.regs[0x2A] == std::byte{0x80});  // the reader was initialised (TModeReg TAuto)
   t.check(fake_idf::logged("Firmware Version: 0x92 = v2.0"));
 }
 
@@ -308,14 +320,14 @@ void TestAppWaitsForNetwork(Checker& t) {
   t.check(fake_idf::logged("Setting WiFi configuration SSID makeict..."));
 }
 
-void TestAppBadgeFlow(Checker& t) {
-  fake_idf::reset();
-  fake_idf::mfrc522_sim chip;
-  ProvisionNvs();
-  iso14443a_card card({0x0A, 0x1B, 0x2C, 0x3D}, 0x08, iso14443a_card::kind::mifare_classic);
-  std::vector<int> power_at;      // machine power level seen at each iteration
-  size_t deny_blinks = 0;
-  RunApp([&](int i) {
+// The badge scenario, one main-loop iteration at a time.
+struct BadgeFlow {
+  Checker& t;
+  fake_idf::mfrc522_sim& chip;
+  iso14443a_card& card;
+  std::vector<int> power_at;  // machine power level seen at each iteration
+
+  void Step(int i) {
     power_at.push_back(st().gpio.level[kMachinePower]);
     switch (i) {
     case 1:  // switch off, nothing powered: lights off
@@ -326,16 +338,10 @@ void TestAppBadgeFlow(Checker& t) {
     case 2:  // switched on, no badge yet: red light asks for one
       t.check(st().gpio.level[kRed] == 1 && st().http.requests.empty());
       chip.card = &card;
-      st().http.replies.push_back({ESP_OK, 200, R"({"authorized": "false"})"});
+      st().http.replies.emplace_back(ESP_OK, 200, R"({"authorized": "false"})");
       break;
-    case 3:  // badge denied: red blinks three times, machine stays off
-      deny_blinks = std::count(st().clock.delays.begin(), st().clock.delays.end(), TickType_t{30});
-      t.check(deny_blinks == 3);
-      t.check(CountRequests("/verify/0a1b2c3d000000") == 1);
-      t.check(st().gpio.level[kMachinePower] == 0 && st().gpio.level[kYellow] == 0);
-      card.current = iso14443a_card::state::idle;  // badge presented again
-      st().http.replies.push_back({ESP_OK, 200, R"({"authorized": "true"})"});
-      st().clock.now_us = 1000000;
+    case 3:
+      Denied();
       break;
     case 4:  // granted: alarm disarmed, green light, machine powered
       t.check(st().gpio.level[kMachinePower] == 1 && st().gpio.level[kDisarmAlarm] == 1);
@@ -347,22 +353,15 @@ void TestAppBadgeFlow(Checker& t) {
       t.check(st().gpio.level[kMachinePower] == 1);
       t.check(CountRequests("/deauthorize") == 0);
       st().clock.now_us = 6000001;  // more than 5 s since the machine was powered
-      st().http.replies.push_back({ESP_OK, 200, "{}"});
+      st().http.replies.emplace_back(ESP_OK, 200, "{}");
       break;
-    case 6:  // timed out: powered off and the server told
-      t.check(st().gpio.level[kMachinePower] == 0 && st().gpio.level[kDisarmAlarm] == 0);
-      t.check(st().gpio.level[kGreen] == 0);
-      t.check(CountRequests("/deauthorize") == 1);
-      // The WiFi drops: the client reconnects.
-      fake_idf::post_event(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED);
-      t.check(st().wifi.connect_calls == 2);
-      card.current = iso14443a_card::state::idle;
-      st().http.replies.push_back({ESP_OK, 200, R"({"authorized": "true"})"});
+    case 6:
+      TimedOut();
       break;
     case 7:  // granted again; then the switch goes off
       t.check(st().gpio.level[kMachinePower] == 1);
       st().gpio.level[kPowerSwitch] = 0;
-      st().http.replies.push_back({ESP_OK, 200, "{}"});
+      st().http.replies.emplace_back(ESP_OK, 200, "{}");
       break;
     case 8:
       t.check(st().gpio.level[kMachinePower] == 0);
@@ -371,8 +370,38 @@ void TestAppBadgeFlow(Checker& t) {
     default:
       throw fake_idf::stop_app{};
     }
-  });
-  t.check(power_at.size() == 8);
+  }
+
+  // Badge denied: red blinks three times, machine stays off.
+  void Denied() {
+    t.check(std::ranges::count(st().clock.delays, TickType_t{30}) == 3);
+    t.check(CountRequests("/verify/0a1b2c3d000000") == 1);
+    t.check(st().gpio.level[kMachinePower] == 0 && st().gpio.level[kYellow] == 0);
+    card.current = iso14443a_card::state::idle;  // badge presented again
+    st().http.replies.emplace_back(ESP_OK, 200, R"({"authorized": "true"})");
+    st().clock.now_us = 1000000;
+  }
+
+  // Timed out: powered off and the server told; then the WiFi drops and the client reconnects.
+  void TimedOut() {
+    t.check(st().gpio.level[kMachinePower] == 0 && st().gpio.level[kDisarmAlarm] == 0);
+    t.check(st().gpio.level[kGreen] == 0);
+    t.check(CountRequests("/deauthorize") == 1);
+    fake_idf::post_event(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED);
+    t.check(st().wifi.connect_calls == 2);
+    card.current = iso14443a_card::state::idle;
+    st().http.replies.emplace_back(ESP_OK, 200, R"({"authorized": "true"})");
+  }
+};
+
+void TestAppBadgeFlow(Checker& t) {
+  fake_idf::reset();
+  fake_idf::mfrc522_sim chip;
+  ProvisionNvs();
+  iso14443a_card card({0x0A, 0x1B, 0x2C, 0x3D}, 0x08, iso14443a_card::kind::mifare_classic);
+  BadgeFlow flow{t, chip, card, {}};
+  RunApp([&flow](int i) { flow.Step(i); });
+  t.check(flow.power_at.size() == 8);
   t.check(CountRequests("/verify/") == 3);
   t.check(st().http.open_clients == 0);
 }
