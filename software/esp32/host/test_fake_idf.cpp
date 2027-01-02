@@ -10,13 +10,15 @@ namespace {
 
 const char* const TAG = "fake";
 
-std::string Logged(void (*log_call)()) {
+template <typename LogCall>
+std::string Logged(LogCall log_call) {
   fake_idf::reset();
   log_call();
   return fake_idf::st().logs.empty() ? std::string("<none>") : fake_idf::st().logs.back().text;
 }
 
-bool Rejected(void (*log_call)()) {
+template <typename LogCall>
+bool Rejected(LogCall log_call) {
   fake_idf::reset();
   try {
     log_call();

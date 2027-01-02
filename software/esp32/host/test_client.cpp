@@ -4,7 +4,6 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -238,7 +237,7 @@ void RunUntilStopped() {
   }
   st().clock.on_delay = nullptr;
   if (!stopped) {
-    throw std::logic_error("app_main returned");
+    throw fake_idf::app_main_returned{};
   }
 }
 

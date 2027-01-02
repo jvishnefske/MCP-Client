@@ -30,6 +30,9 @@ struct error_check_failed {
     std::string expression;
 };
 
+// Thrown by the tests when app_main returns, which the firmware's endless main loop never should.
+struct app_main_returned {};
+
 // Thrown where the real task would block forever (nothing left that could wake it).
 struct blocked_forever {};
 

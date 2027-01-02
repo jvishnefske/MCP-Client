@@ -48,6 +48,6 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t* co
 esp_err_t esp_http_client_set_header(esp_http_client_handle_t client, const char* key, const char* value);
 esp_err_t esp_http_client_perform(esp_http_client_handle_t client);
 int esp_http_client_get_status_code(const esp_http_client* client);
-esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client);
+esp_err_t esp_http_client_cleanup(const esp_http_client* client);
 
 #endif

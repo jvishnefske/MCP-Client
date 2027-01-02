@@ -33,21 +33,12 @@
 
 namespace {
 
-// Holds a T that is built on first use and never destroyed: global firmware objects (the card reader's SPI
-// device) still log and release devices from their destructors, after other statics are gone.
-template <typename T>
-union never_destroyed {
-    T value;
-    never_destroyed() : value() {}
-    ~never_destroyed() {}
-    never_destroyed(const never_destroyed&) = delete;
-    never_destroyed& operator=(const never_destroyed&) = delete;
-};
-
+// The one T of the host build, built on first use and never destroyed: global firmware objects (the card
+// reader's SPI device) still log and release devices from their destructors, after other statics are gone.
 template <typename T>
 T& immortal() {
-    static never_destroyed<T> holder;
-    return holder.value;
+    static T* const instance = std::construct_at(std::allocator<T>{}.allocate(1));
+    return *instance;
 }
 
 }  // namespace
@@ -133,7 +124,7 @@ log_arg make_log_arg(unsigned long long value) {
     return {log_arg::kind::unsigned_integer, static_cast<long long>(value), value, nullptr};
 }
 log_arg make_log_arg(const char* value) {
-    return {log_arg::kind::text, 0, 0, value};
+    return {log_arg::kind::string, 0, 0, value};
 }
 
 namespace {
@@ -193,7 +184,7 @@ std::string digits(unsigned long long value, unsigned base, bool upper) {
 }
 
 std::string integer_text(const conversion& c, const log_arg& arg, std::string_view format) {
-    if (arg.type == log_arg::kind::text) {
+    if (arg.type == log_arg::kind::string) {
         bad_format(format, "a string passed for an integer conversion");
     }
     std::string sign;
@@ -207,10 +198,10 @@ std::string integer_text(const conversion& c, const log_arg& arg, std::string_vi
         const unsigned long long value = arg.unsigned_value & 0xffffffffULL;
         body = c.type == 'u' ? digits(value, 10, false) : digits(value, 16, c.type == 'X');
     }
-    if (c.precision && body.size() < *c.precision) {
+    if (c.precision.has_value() && body.size() < *c.precision) {
         body.insert(0, *c.precision - body.size(), '0');
     }
-    if (c.zero && !c.left && !c.precision && sign.size() + body.size() < c.width) {
+    if (c.zero && !c.left && !c.precision.has_value() && sign.size() + body.size() < c.width) {
         body.insert(0, c.width - sign.size() - body.size(), '0');
     }
     return sign + body;
@@ -225,16 +216,16 @@ std::string conversion_text(const conversion& c, const log_arg& arg, std::string
     case 'X':
         return integer_text(c, arg, format);
     case 'c':
-        if (arg.type == log_arg::kind::text) {
+        if (arg.type == log_arg::kind::string) {
             bad_format(format, "a string passed for %c");
         }
         return std::string(1, static_cast<char>(arg.unsigned_value));
     case 's': {
-        if (arg.type != log_arg::kind::text) {
+        if (arg.type != log_arg::kind::string) {
             bad_format(format, "an integer passed for %s");
         }
         std::string_view text = arg.text == nullptr ? "(null)" : arg.text;
-        return std::string(c.precision ? text.substr(0, *c.precision) : text);
+        return std::string(c.precision.has_value() ? text.substr(0, *c.precision) : text);
     }
     default:
         bad_format(format, std::string("unsupported conversion %") + c.type);
@@ -243,7 +234,7 @@ std::string conversion_text(const conversion& c, const log_arg& arg, std::string
 
 std::string format_log(std::string_view format, std::initializer_list<log_arg> args) {
     std::string out;
-    const log_arg* next = args.begin();
+    auto next = args.begin();
     size_t pos = 0;
     while (pos < format.size()) {
         const size_t percent = format.find('%', pos);
@@ -455,7 +446,7 @@ esp_err_t spi_device_transmit(spi_device_handle_t, spi_transaction_t* trans_desc
     if (st().spi.device) {
         st().spi.device(buffer);
     } else {
-        std::fill(buffer.begin(), buffer.end(), 0);  // nothing drives MISO
+        std::ranges::fill(buffer, 0);  // nothing drives MISO
     }
     memcpy(trans_desc->rx_buffer, buffer.data(), bytes);
     return ESP_OK;
@@ -648,7 +639,7 @@ int esp_http_client_get_status_code(const esp_http_client* client) {
     return client->status;
 }
 
-esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client) {
+esp_err_t esp_http_client_cleanup(const esp_http_client* client) {
     http_clients().remove_if([client](const esp_http_client& open) { return &open == client; });
     st().http.open_clients--;
     return ESP_OK;

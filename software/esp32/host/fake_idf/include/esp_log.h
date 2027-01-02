@@ -20,7 +20,7 @@ namespace fake_idf {
 
 // One argument of a log call, as printf would receive it after the default promotions.
 struct log_arg {
-    enum class kind { signed_integer, unsigned_integer, text };
+    enum class kind { signed_integer, unsigned_integer, string };
     kind type;
     long long signed_value;
     unsigned long long unsigned_value;
