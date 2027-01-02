@@ -125,13 +125,15 @@ jobs:
       # firmware (src/, lib/) against the ESP-IDF stand-ins and simulated MFRC522 in host/fake_idf,
       # and the fuzz targets replaying their seed corpora. The tests and fuzz targets are analysed as
       # sources (the CFamily analyzer disregards sonar.tests), so their own coverage is reported too.
+      # --exclude-throw-branches drops the exception edges gcc adds to every call that may throw: they
+      # are no condition in the source, so only source branches count as branches to cover.
       - name: Host tests with coverage
         run: |
           CC=gcc CXX=g++ cmake -S "$FW_DIR/host" -B build-cov -G Ninja -DMCP_COVERAGE=ON
           cmake --build build-cov
           ctest --test-dir build-cov --output-on-failure
           gcovr --root . --object-directory build-cov --filter "$FW_DIR/lib/" --filter "$FW_DIR/src/" \
-            --filter "$FW_DIR/host/" --filter "$FW_DIR/fuzz/" \
+            --filter "$FW_DIR/host/" --filter "$FW_DIR/fuzz/" --exclude-throw-branches \
             --sonarqube coverage-cpp.xml --print-summary
       - name: Upload coverage report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
