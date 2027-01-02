@@ -58,10 +58,10 @@ void TestNfcId(Checker& t) {
 
 void TestServerUrl(Checker& t) {
   t.check(mcp_valid_server_url("https://securitytest.makeict.org:4443"));
-  t.check(mcp_valid_server_url("https://10.0.0.5:5000/"));
+  t.check(mcp_valid_server_url("https://192.0.2.5:5000/"));  // RFC 5737 documentation address
   t.check(mcp_valid_server_url("https://mcp.example.org"));
   // Requests carry the client's API token, so clear-text http is refused.
-  t.check(!mcp_valid_server_url("http://10.0.0.5:5000/"));
+  t.check(!mcp_valid_server_url("http://mcp.example.org:5000/"));
   t.check(!mcp_valid_server_url("HTTPS://mcp.example.org"));
   t.check(!mcp_valid_server_url("ftp://mcp.example.org"));
   t.check(!mcp_valid_server_url("https://"));
@@ -117,31 +117,32 @@ void TestApiToken(Checker& t) {
 }
 
 void TestVerifyResponse(Checker& t) {
-  t.check(Parse(R"({"authorized": "true"})") == mcp_auth_result::granted);
-  t.check(Parse(R"({"authorized": "false"})") == mcp_auth_result::denied);
-  t.check(Parse(R"({"authorized": true})") == mcp_auth_result::granted);
-  t.check(Parse(R"({"authorized": false, "error": "x"})") == mcp_auth_result::denied);
+  using enum mcp_auth_result;
+  t.check(Parse(R"({"authorized": "true"})") == granted);
+  t.check(Parse(R"({"authorized": "false"})") == denied);
+  t.check(Parse(R"({"authorized": true})") == granted);
+  t.check(Parse(R"({"authorized": false, "error": "x"})") == denied);
   // The old code dereferenced a missing item or a non-string value.
-  t.check(Parse("{}") == mcp_auth_result::invalid);
-  t.check(Parse(R"({"authorized": 1})") == mcp_auth_result::invalid);
-  t.check(Parse(R"({"authorized": null})") == mcp_auth_result::invalid);
-  t.check(Parse(R"({"authorized": "TRUE"})") == mcp_auth_result::invalid);
-  t.check(Parse(R"({"Authorized": "true"})") == mcp_auth_result::invalid);
-  t.check(Parse(R"(["authorized", "true"])") == mcp_auth_result::invalid);
-  t.check(Parse(R"("true")") == mcp_auth_result::invalid);
-  t.check(Parse("<html>502</html>") == mcp_auth_result::invalid);
-  t.check(Parse("") == mcp_auth_result::invalid);
-  t.check(mcp_parse_verify_response(nullptr, 3) == mcp_auth_result::invalid);
+  t.check(Parse("{}") == invalid);
+  t.check(Parse(R"({"authorized": 1})") == invalid);
+  t.check(Parse(R"({"authorized": null})") == invalid);
+  t.check(Parse(R"({"authorized": "TRUE"})") == invalid);
+  t.check(Parse(R"({"Authorized": "true"})") == invalid);
+  t.check(Parse(R"(["authorized", "true"])") == invalid);
+  t.check(Parse(R"("true")") == invalid);
+  t.check(Parse("<html>502</html>") == invalid);
+  t.check(Parse("") == invalid);
+  t.check(mcp_parse_verify_response(nullptr, 3) == invalid);
   // Body without a terminator: only len bytes may be read.
   const std::array<char, 13> cut = {'{', '"', 'a', 'u', 't', 'h', 'o', 'r', 'i', 'z', 'e', 'd', '"'};
-  t.check(mcp_parse_verify_response(cut.data(), cut.size()) == mcp_auth_result::invalid);
+  t.check(mcp_parse_verify_response(cut.data(), cut.size()) == invalid);
   // Regression (fuzz_verify_response): object cut after ',' in an exact-size
   // heap buffer made cJSON 1.7.15 read one byte past the end.
   const std::string_view trailing_comma = R"({"autrd":true,)";
   const std::vector<char> exact(trailing_comma.begin(), trailing_comma.end());
-  t.check(mcp_parse_verify_response(exact.data(), exact.size()) == mcp_auth_result::invalid);
+  t.check(mcp_parse_verify_response(exact.data(), exact.size()) == invalid);
   const std::string big = R"({"authorized": "true", "pad": ")" + std::string(600, 'x') + R"("})";
-  t.check(Parse(big) == mcp_auth_result::invalid);  // over MCP_RESPONSE_MAX_LEN
+  t.check(Parse(big) == invalid);  // over MCP_RESPONSE_MAX_LEN
 }
 
 void TestWifi(Checker& t) {

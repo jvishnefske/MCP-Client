@@ -52,11 +52,14 @@ endif()
 
 enable_testing()
 add_executable(protocol_tests test_protocol.cpp)
-# The library is C++11-compatible firmware code; tests and fuzz targets are host-only C++20.
-set_target_properties(protocol_tests PROPERTIES CXX_STANDARD 20)
+# The library is C++11-compatible firmware code; tests and fuzz targets are host-only C++23.
+set_target_properties(protocol_tests PROPERTIES CXX_STANDARD 23)
 target_compile_options(protocol_tests PRIVATE -Wall -Wextra -Werror -g)
 target_link_libraries(protocol_tests PRIVATE mcp_protocol)
 add_test(NAME protocol_tests COMMAND protocol_tests)
+if(MCP_COVERAGE)
+  target_compile_options(protocol_tests PRIVATE --coverage -O0)
+endif()
 
 # The rest of the firmware (src/, lib/cpp_tools, lib/mcp_client) built against host stand-ins for the
 # ESP-IDF APIs it calls (fake_idf/include), with a simulated MFRC522 reader and cards (fake_idf/mfrc522_sim).
@@ -94,19 +97,36 @@ add_executable(firmware_tests
   test_mfrc522.cpp
   test_general_utils.cpp
   test_client.cpp
+  test_fake_idf.cpp
   fake_idf/fake_idf.cpp
   fake_idf/mfrc522_sim.cpp)
-set_target_properties(firmware_tests PROPERTIES CXX_STANDARD 20)
+set_target_properties(firmware_tests PROPERTIES CXX_STANDARD 23)
 target_compile_options(firmware_tests PRIVATE -Wall -Wextra -Werror -g)
 target_link_libraries(firmware_tests PRIVATE firmware_host)
 add_test(NAME firmware_tests COMMAND firmware_tests)
+if(MCP_COVERAGE)
+  target_compile_options(firmware_tests PRIVATE --coverage -O0)
+endif()
 
 if(MCP_FUZZ)
   foreach(target fuzz_verify_response fuzz_urls fuzz_uid_format)
     add_executable(${target} ${FUZZ_DIR}/${target}.cpp)
-    set_target_properties(${target} PROPERTIES CXX_STANDARD 20)
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 23)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -g -fsanitize=fuzzer)
     target_link_options(${target} PRIVATE -fsanitize=fuzzer)
     target_link_libraries(${target} PRIVATE mcp_protocol)
+  endforeach()
+else()
+  # Without libFuzzer, each target is linked with fuzz/replay_main.cpp and replays its seed corpus
+  # as a test, so the seeds and the targets' oracles are checked (and measured) on every host build.
+  foreach(target fuzz_verify_response fuzz_urls fuzz_uid_format)
+    add_executable(${target}_replay ${FUZZ_DIR}/${target}.cpp ${FUZZ_DIR}/replay_main.cpp)
+    set_target_properties(${target}_replay PROPERTIES CXX_STANDARD 23)
+    target_compile_options(${target}_replay PRIVATE -Wall -Wextra -Werror -g)
+    target_link_libraries(${target}_replay PRIVATE mcp_protocol)
+    if(MCP_COVERAGE)
+      target_compile_options(${target}_replay PRIVATE --coverage -O0)
+    endif()
+    add_test(NAME ${target}_seeds COMMAND ${target}_replay ${FUZZ_DIR}/corpus/${target})
   endforeach()
 endif()

@@ -6,12 +6,12 @@
 
 #include "sdkconfig.h"  // as the real FreeRTOS.h does
 
-typedef uint32_t TickType_t;
-typedef int BaseType_t;
+using TickType_t = uint32_t;
+using BaseType_t = int;
 
-#define configTICK_RATE_HZ 100
-#define portTICK_PERIOD_MS ((TickType_t)1000 / configTICK_RATE_HZ)
-#define portMAX_DELAY ((TickType_t)0xffffffffUL)
+constexpr TickType_t configTICK_RATE_HZ = 100;
+constexpr TickType_t portTICK_PERIOD_MS = 1000 / configTICK_RATE_HZ;
+constexpr TickType_t portMAX_DELAY = 0xffffffffUL;
 
 #ifndef BIT0
 #define BIT0 0x00000001

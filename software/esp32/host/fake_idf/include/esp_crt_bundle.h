@@ -4,6 +4,9 @@
 
 #include "esp_err.h"
 
-esp_err_t esp_crt_bundle_attach(void* conf);
+// ESP-IDF passes the TLS configuration as void*; it is mbedTLS's SSL configuration.
+struct mbedtls_ssl_config;
+using esp_crt_bundle_attach_t = esp_err_t (*)(mbedtls_ssl_config* conf);
+esp_err_t esp_crt_bundle_attach(mbedtls_ssl_config* conf);
 
 #endif

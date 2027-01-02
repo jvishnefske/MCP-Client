@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -15,7 +16,7 @@
 namespace fake_idf {
 
 // ISO/IEC 14443-3 CRC_A (preset 0x6363), low byte first.
-std::array<uint8_t, 2> crc_a(const uint8_t* data, size_t length);
+std::array<uint8_t, 2> crc_a(std::span<const uint8_t> data);
 
 struct picc_reply {
     bool timeout = false;        // nothing received before the timer ran out
@@ -25,20 +26,14 @@ struct picc_reply {
     uint8_t coll = 0;            // CollReg value (bits 5..0)
 };
 
-class iso14443a_card {
-public:
+// What a test sets up and observes on a card.
+struct card_profile {
     enum class kind { mifare_classic, mifare_ultralight };
-
-    iso14443a_card(std::vector<uint8_t> uid, uint8_t sak, kind type);
-
-    // What the card answers to a frame (tx_last_bits: valid bits in the frame's last byte, 0 = 8).
-    picc_reply respond(const std::vector<uint8_t>& frame, uint8_t tx_last_bits);
-    // MFRC522 MFAuthent: true when key matches the sector's key A and the UID bytes are this card's.
-    bool authenticate(uint8_t command, uint8_t block, const uint8_t* key, const uint8_t* uid4);
+    enum class state { idle, ready, active, halt };
 
     std::vector<uint8_t> uid;
-    uint8_t sak;
-    kind type;
+    uint8_t sak = 0;
+    kind type = kind::mifare_classic;
     std::array<uint8_t, 2> atqa = {0x04, 0x00};
     std::map<uint8_t, std::array<uint8_t, 16>> blocks;            // Classic: block -> data
     std::map<uint8_t, std::array<uint8_t, 4>> pages;              // Ultralight: page -> data
@@ -49,25 +44,32 @@ public:
     // and ErrorReg CollErr (0 = no collision).
     uint8_t collision_coll_reg = 0;
 
-    enum class state { idle, ready, active, halt };
     state current = state::idle;
     int halts = 0;
+};
+
+class iso14443a_card : public card_profile {
+public:
+    iso14443a_card(std::vector<uint8_t> uid, uint8_t sak, kind type);
+
+    // What the card answers to a frame (tx_last_bits: valid bits in the frame's last byte, 0 = 8).
+    picc_reply respond(const std::vector<uint8_t>& frame, uint8_t tx_last_bits);
+    // MFRC522 MFAuthent: true when key matches the sector's key A and the UID bytes are this card's.
+    bool authenticate(uint8_t command, uint8_t block, std::span<const uint8_t> key, std::span<const uint8_t> uid4);
 
 private:
     std::array<uint8_t, 5> level_bytes(int level) const;  // 4 UID/CT bytes + BCC
     int levels() const;
+    picc_reply request(uint8_t cmd);
+    picc_reply select_or_anticollision(const std::vector<uint8_t>& frame);
+    picc_reply read_block(uint8_t address) const;
     bool authenticated_ = false;
     int authenticated_sector_ = -1;
     bool collided_ = false;
 };
 
-class mfrc522_sim {
-public:
-    mfrc522_sim();
-    ~mfrc522_sim();
-    mfrc522_sim(const mfrc522_sim&) = delete;
-    mfrc522_sim& operator=(const mfrc522_sim&) = delete;
-
+// What a test sets up and observes on the reader chip.
+struct reader_profile {
     // The card in the field, or nullptr for none (every transceive times out).
     iso14443a_card* card = nullptr;
     // Replaces the card for scripted exchanges; return a reply for each transceived frame.
@@ -78,16 +80,25 @@ public:
     bool irq_dead = false;         // true: ComIrqReg always reads 0 (no interrupt ever arrives)
     bool power_down = false;       // true: CommandReg's PowerDown bit still reads set twice after a soft reset
 
-    std::array<uint8_t, 64> regs{};
+    std::array<std::byte, 64> regs{};
     std::vector<std::vector<uint8_t>> transceived;   // every frame sent to the card
     int soft_resets = 0;
     int crc_calculations = 0;
+};
+
+class mfrc522_sim : public reader_profile {
+public:
+    mfrc522_sim();
+    ~mfrc522_sim();
+    mfrc522_sim(const mfrc522_sim&) = delete;
+    mfrc522_sim& operator=(const mfrc522_sim&) = delete;
 
 private:
-    void on_spi(uint8_t* bytes, size_t length);
+    void on_spi(std::span<uint8_t> bytes);
     uint8_t read(uint8_t address);
     void write(uint8_t address, uint8_t value);
     void run_command(uint8_t command);
+    void authenticate();
     void transceive();
     void reset_registers();
 

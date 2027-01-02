@@ -133,9 +133,9 @@ static void initialise_wifi(const mcp_config_t &cfg)
     // union's active member, so nothing is written through the access
     // point member that the zero initialiser made active.
     wifi_sta_config_t sta = {};
-    memcpy(sta.ssid, cfg.wifi_ssid.data(),
+    memcpy(&sta.ssid[0], cfg.wifi_ssid.data(),
            strnlen(cfg.wifi_ssid.data(), sizeof(sta.ssid)));
-    memcpy(sta.password, cfg.wifi_password.data(),
+    memcpy(&sta.password[0], cfg.wifi_password.data(),
            strnlen(cfg.wifi_password.data(), sizeof(sta.password)));
     wifi_config_t wifi_config = {};
     wifi_config.sta = sta;
